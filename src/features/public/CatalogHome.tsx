@@ -60,7 +60,7 @@ export function CatalogHome({ city }: { city: City }) {
   const chips = [{ slug: '', name: 'Todos' }, ...categories.data ?? []]
   return (
     <main id="conteudo" tabIndex={-1}>
-      <section className="public-search-section" aria-label="Pesquisa de encartes">
+      <section className="contrast-surface" aria-label="Pesquisa de encartes">
         <div className="public-container public-search-inner">
           <form role="search" onSubmit={event => {
             event.preventDefault()

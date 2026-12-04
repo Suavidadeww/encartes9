@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import type { AdminSupabase } from '../../lib/admin-supabase'
 import { fetchCatalogOptions } from '../catalog/catalog-data'
 import { inputClass, primaryButton, secondaryButton } from '../catalog/CatalogDialog'
@@ -15,10 +15,10 @@ export function FlyersPage({ client, scope }: { client: AdminSupabase; scope: st
   const cache = useQueryClient()
   const [draftSearch, setDraftSearch] = useState('')
   const [search, setSearch] = useState('')
-  const [parameters] = useSearchParams()
+  const [parameters, setParameters] = useSearchParams()
   const [status, setStatus] = useState(parameters.has('purga') ? 'purge_failed' : '')
   const [page, setPage] = useState(0)
-  const [editing, setEditing] = useState<Flyer | null | undefined>()
+  const [editing, setEditing] = useState<Flyer>()
   const flyers = useQuery({
     queryKey: ['admin-flyers', scope, search, status, page], queryFn: ({ signal }) => loadFlyers(client, search, status, page, signal),
     retry: false, gcTime: 0,
@@ -34,22 +34,44 @@ export function FlyersPage({ client, scope }: { client: AdminSupabase; scope: st
     retry: false,
     gcTime: 0,
   })
-  const requirementsMet = choices.data?.options.markets.some(market => !market.deleted_at) &&
-    choices.data?.options.categories.some(category => category.active && !category.deleted_at)
+  const hasMarkets = choices.data?.options.markets.some(market => !market.deleted_at)
+  const hasCategories = choices.data?.options.categories.some(category => category.active && !category.deleted_at)
+  const requirementsMet = hasMarkets && hasCategories
+  const adding = parameters.has('novo')
   const total = flyers.data?.total ?? 0
   const [now] = useState(Date.now)
-  if (editing !== undefined && choices.data) {
-    return <FlyerEditor client={client} initial={editing} limits={choices.data.limits} choices={choices.data.options}
-      onClose={() => setEditing(undefined)} onChange={() => void cache.invalidateQueries({ queryKey: ['admin-flyers', scope] })} />
+  if ((editing || adding) && choices.data) {
+    return <FlyerEditor client={client} initial={editing ?? null} limits={choices.data.limits} choices={choices.data.options}
+      onClose={() => {
+        setEditing(undefined)
+        if (adding) {
+          const next = new URLSearchParams(parameters)
+          next.delete('novo')
+          setParameters(next, { replace: true })
+        }
+      }} onChange={() => void cache.invalidateQueries({ queryKey: ['admin-flyers', scope] })}
+      onRefreshChoices={() => void choices.refetch()} />
   }
 
   return (
     <main className="mx-auto max-w-6xl px-gutter py-8 sm:py-10">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-3xl font-bold tracking-tight">Encartes</h1>
-        <button type="button" className={primaryButton} disabled={!requirementsMet} onClick={() => setEditing(null)}>Novo encarte</button>
+        <button type="button" className={primaryButton} disabled={choices.isError} onClick={() => {
+          const next = new URLSearchParams(parameters)
+          next.set('novo', '1')
+          setParameters(next)
+        }}>Novo encarte</button>
       </div>
-      {choices.isSuccess && !requirementsMet && <p className="mt-4 text-sm text-muted">Cadastre um supermercado e uma categoria ativa primeiro.</p>}
+      {choices.isSuccess && !requirementsMet && (
+        <section className="mt-4 grid gap-2 rounded-panel bg-ice p-4" aria-labelledby="flyer-setup">
+          <h2 id="flyer-setup" className="font-semibold">Prepare o catálogo para adicionar encartes</h2>
+          <div className="flex flex-wrap gap-3 text-sm font-semibold underline underline-offset-4">
+            {!hasCategories && <Link to="/admin/categorias">Cadastrar categoria</Link>}
+            {!hasMarkets && <Link to="/admin/supermercados">Cadastrar supermercado</Link>}
+          </div>
+        </section>
+      )}
       <div className="mt-6 overflow-hidden rounded-panel border border-ink/10">
         <div className="flex flex-wrap items-end gap-3 border-b border-ink/10 p-4">
           <form className="flex grow items-end gap-2" onSubmit={event => {

@@ -35,7 +35,7 @@ function inferredDate(d: string, m: string, y: string | undefined, today: string
   return value < iso(threshold) && calendarDate(year + 1 + suffix) ? year + 1 + suffix : value
 }
 
-export function parseFlyerValidity(text: string, today: string, maxDays = 45): Validity | null {
+export function parseFlyerValidity(text: string, today: string, maxDays = 45, allowExpired = false): Validity | null {
   const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
   for (let index = 0; index < lines.length; index++) {
     const evidence = lines[index].slice(0, 180)
@@ -69,7 +69,7 @@ export function parseFlyerValidity(text: string, today: string, maxDays = 45): V
       const start = addDays(today, (startIndex - todayIndex + 7) % 7)
       candidate = { valid_from: start, valid_until: addDays(start, (endIndex - startIndex + 7) % 7), confidence: 0.45, evidence }
     }
-    if (candidate && validityInRange(candidate, today, maxDays)) return candidate
+    if (candidate && validityInRange(candidate, allowExpired && candidate.valid_until && candidate.valid_until < today ? candidate.valid_until : today, maxDays)) return candidate
   }
   return null
 }

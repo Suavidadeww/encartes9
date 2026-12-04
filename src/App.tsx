@@ -12,7 +12,7 @@ function AdminShell() {
   usePageTitle('Painel administrativo')
   return (
     <>
-      <header className="bg-ink px-gutter py-4">
+      <header className="contrast-surface px-gutter py-4">
         <Link to="/" className="inline-flex items-center" aria-label="ENCARTE, início">
           <img src={logo} width={149} height={35} alt="ENCARTE" />
         </Link>

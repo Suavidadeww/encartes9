@@ -58,8 +58,6 @@ html, body {
 .public-header {
   padding-block-start: env(safe-area-inset-top);
   border-block-end: .1875rem solid var(--public-accent);
-  color: var(--public-paper);
-  background: var(--public-ink);
 }
 
 .public-header-inner {
@@ -106,10 +104,6 @@ html, body {
   font-size: 1rem;
 }
 
-.public-search-section {
-  border-block-end: 1px solid var(--public-line);
-  background: var(--public-ice);
-}
 .public-search-inner {
   padding-block: clamp(1.25rem, 3vw, 2.25rem) 1.1rem;
 }
@@ -125,6 +119,8 @@ html, body {
   overflow-wrap: break-word;
 }
 .public-search-box {
+  --focus-outline: var(--public-ink);
+  color: var(--public-ink);
   display: flex;
   min-height: 3.125rem;
   align-items: center;
@@ -135,7 +131,7 @@ html, body {
   background: var(--public-paper);
 }
 .public-search-box:focus-within {
-  outline: 2px solid var(--public-ink);
+  outline: 2px solid var(--public-accent);
   outline-offset: 2px;
 }
 .public-search-box input {
@@ -150,7 +146,7 @@ html, body {
   color: var(--public-muted);
 }
 .public-search-box input:focus-visible {
-  outline-offset: 0;
+  outline: none;
 }
 .public-search-box input::-webkit-search-cancel-button {
   appearance: none;
@@ -191,8 +187,8 @@ html, body {
   background: var(--public-accent);
   font-weight: 750;
 }
-.public-chip:hover {
-  border-color: var(--public-ink);
+.public-chip:not([aria-current='true']):hover {
+  background: var(--public-ice);
 }
 
 .public-list-section {
@@ -360,14 +356,12 @@ html, body {
 .public-button:hover {
   border-color: var(--public-ink);
 }
-.public-button-dark {
+.public-button-primary {
   border-color: var(--public-ink);
-  background: var(--public-ink);
-  color: var(--public-paper);
+  background: var(--public-accent);
 }
-.public-button-dark:hover {
-  outline: 1px solid var(--public-ink);
-  outline-offset: 2px;
+.public-button-primary:hover {
+  background: color-mix(in srgb, var(--public-accent) 90%, var(--public-ink));
 }
 .public-pagination {
   display: flex;
@@ -421,10 +415,6 @@ html, body {
   overflow-wrap: anywhere;
 }
 
-.public-footer {
-  border-block-start: 1px solid var(--public-line);
-  background: var(--public-ice);
-}
 .public-footer-inner {
   display: flex;
   flex-wrap: wrap;
@@ -442,7 +432,6 @@ html, body {
   display: inline-flex;
   min-height: 2.4rem;
   align-items: center;
-  color: var(--public-ink);
   font-size: .9375rem;
   font-weight: 600;
 }

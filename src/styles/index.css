@@ -16,13 +16,15 @@
   }
 
   :focus-visible {
-    outline: 2px solid #111318;
+    outline: 2px solid var(--focus-outline, theme('colors.ink'));
     outline-offset: 3px;
   }
+}
 
-  header :focus-visible,
-  .update-prompt :focus-visible {
-    outline-color: #B7FF00;
+@layer components {
+  .contrast-surface {
+    @apply bg-ink text-paper;
+    --focus-outline: theme('colors.brand');
   }
 }
 

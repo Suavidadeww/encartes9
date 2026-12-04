@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
+import { Upload } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { AdminSupabase } from '../../lib/admin-supabase'
-import { secondaryButton } from '../catalog/CatalogDialog'
+import { primaryButton, secondaryButton } from '../catalog/CatalogDialog'
 import { dateText, money, timestampLabel } from '../commercial/commercial-data'
 import { FlyerAlerts } from '../flyers/FlyerAlerts'
 import { loadDashboard } from './statistics-data'
@@ -12,9 +13,9 @@ export type AdminStatsProps = { client: AdminSupabase; scope: string }
 
 function Metrics({ values }: { values: { label: string; value: number; currency?: boolean }[] }) {
   return (
-    <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-panel border border-ink/10 bg-ink/10 sm:flex sm:flex-wrap">
       {values.map(item => (
-        <div key={item.label} className="min-w-0 rounded-panel border border-ink/15 bg-paper p-4">
+        <div key={item.label} className="min-w-0 bg-paper p-4 sm:flex-1 sm:basis-32">
           <dt className="text-sm font-semibold text-muted">{item.label}</dt>
           <dd className="mt-1 break-words text-2xl font-bold tabular-nums">
             {item.currency ? money.format(item.value / 100) : countLabel.format(item.value)}
@@ -53,31 +54,45 @@ export function DashboardPage({ client, scope, owner }: AdminStatsProps & { owne
   const result = query.data
   return (
     <main className="mx-auto max-w-6xl space-y-6 px-gutter py-8">
-      <header className="flex flex-wrap items-end justify-between gap-3">
+      <header className="contrast-surface flex flex-wrap items-end justify-between gap-3 rounded-panel px-5 py-6 sm:p-7">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Painel administrativo</h1>
-          <p className="mt-2 text-sm text-muted">{owner ? 'Perfil proprietário' : 'Perfil editor'}</p>
+          <p className="mt-2 text-sm text-muted-inverse">{owner ? 'Perfil proprietário' : 'Perfil editor'}</p>
         </div>
-        {owner && <Link className={secondaryButton + ' inline-flex items-center'} to="/admin/estatisticas">Abrir relatórios</Link>}
+        <Link className={`${primaryButton} inline-flex items-center gap-2`} to="/admin/encartes?novo=1">
+          <Upload aria-hidden="true" size={17} /> Adicionar encarte
+        </Link>
       </header>
       <FlyerAlerts client={client} scope={scope} aiOnly />
       {query.isPending && <p role="status">Carregando indicadores…</p>}
       {query.isError && <p role="alert">Não foi possível atualizar o painel. <button type="button" className={secondaryButton} onClick={() => void query.refetch()}>Tentar novamente</button></p>}
       {result && (
         <>
-          <section className="space-y-3" aria-labelledby="dashboard-audience">
-            <h2 className="text-xl font-bold" id="dashboard-audience">Audiência de hoje</h2>
-            <Metrics values={[
-              { label: 'Sessões visitantes', value: result.visitors }, { label: 'Páginas visitadas', value: result.visits },
-              { label: 'Visualizações de encartes', value: result.views },
-            ]} />
-          </section>
           <section className="space-y-3" aria-labelledby="dashboard-catalog">
             <h2 className="text-xl font-bold" id="dashboard-catalog">Catálogo</h2>
             <Metrics values={[
               { label: 'Encartes publicados', value: result.published }, { label: 'Encartes agendados', value: result.scheduled },
               { label: 'Vencem em até 2 dias', value: result.expiring }, { label: 'Supermercados ativos', value: result.markets },
-              { label: 'Removidos automaticamente', value: result.removed }, { label: 'Falhas de purga', value: result.failed },
+            ]} />
+          </section>
+          <section className="space-y-3" aria-labelledby="dashboard-deadlines">
+            <h2 className="text-xl font-bold" id="dashboard-deadlines">Próximos vencimentos</h2>
+            {result.flyer_due.length || result.campaign_due?.length || result.invoice_due?.length ? (
+              <div className="grid gap-3 xl:grid-cols-3">
+                {result.flyer_due.length > 0 && <DueList title="Encartes a vencer" rows={result.flyer_due} href="/admin/encartes" />}
+                {owner && Boolean(result.campaign_due?.length) && <DueList title="Campanhas" rows={result.campaign_due!} href="/admin/campanhas" />}
+                {owner && Boolean(result.invoice_due?.length) && <DueList title="Cobranças" rows={result.invoice_due!} href="/admin/financeiro" />}
+              </div>
+            ) : <p className="rounded-panel bg-ice p-4 text-sm text-muted">Sem vencimentos nos próximos 7 dias.</p>}
+          </section>
+          <section className="space-y-3" aria-labelledby="dashboard-audience">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xl font-bold" id="dashboard-audience">Audiência de hoje</h2>
+              {owner && <Link className="inline-flex min-h-10 items-center text-sm font-semibold underline underline-offset-4" to="/admin/estatisticas">Abrir relatórios</Link>}
+            </div>
+            <Metrics values={[
+              { label: 'Sessões visitantes', value: result.visitors }, { label: 'Páginas visitadas', value: result.visits },
+              { label: 'Visualizações de encartes', value: result.views },
             ]} />
           </section>
           {owner && result.revenue_cents !== undefined && result.advertisers !== undefined && result.campaigns !== undefined && result.subscriptions !== undefined && (
@@ -90,14 +105,13 @@ export function DashboardPage({ client, scope, owner }: AdminStatsProps & { owne
               ]} />
             </section>
           )}
-          <section className="space-y-3" aria-labelledby="dashboard-deadlines">
-            <h2 className="text-xl font-bold" id="dashboard-deadlines">Próximos vencimentos</h2>
-            <div className="grid gap-3 lg:grid-cols-3">
-              <DueList title="Encartes" rows={result.flyer_due} href="/admin/encartes" />
-              {owner && result.campaign_due && <DueList title="Campanhas" rows={result.campaign_due} href="/admin/campanhas" />}
-              {owner && result.invoice_due && <DueList title="Cobranças" rows={result.invoice_due} href="/admin/financeiro" />}
-            </div>
-          </section>
+          <details className="rounded-panel border border-ink/10 p-4">
+            <summary className="cursor-pointer font-semibold">Histórico de remoções</summary>
+            <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-sm">
+              <div><dt className="text-muted">Removidos automaticamente</dt><dd className="font-bold">{countLabel.format(result.removed)}</dd></div>
+              <div><dt className="text-muted">Falhas de purga</dt><dd className="font-bold">{countLabel.format(result.failed)}</dd></div>
+            </dl>
+          </details>
         </>
       )}
     </main>

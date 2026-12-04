@@ -18,6 +18,17 @@ async function openPdf(original: Blob) {
   }
 }
 
+export async function readFlyerPdfText(original: Blob, pages: number[]) {
+  const { document, loading } = await openPdf(original)
+  try {
+    return await Promise.all(pages.map(async page => {
+      const entry = await document.getPage(page)
+      const { items } = await entry.getTextContent()
+      return items.map(item => 'str' in item ? item.str + (item.hasEOL ? '\n' : ' ') : '').join('')
+    }))
+  } finally { await loading.destroy() }
+}
+
 export async function selectFiles(files: File[], limits: FlyerLimits): Promise<PickedFile[]> {
   if (!files.length || files.length > limits.max_pages) throw new Error(`Selecione até ${limits.max_pages} páginas.`)
   const picks: PickedFile[] = []

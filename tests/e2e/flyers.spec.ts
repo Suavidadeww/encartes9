@@ -41,7 +41,8 @@ async function openFlyers(page: Page, original?: Buffer) {
           return { image_mb: 15, pdf_mb: 50, max_pages: 40, max_validity_days: 45, default_validity_days: 7, require_manual_dates: false }
         case 'cities': return [{ id: cityId, name: 'São José', active: true, state: 'SP', deleted_at: null }]
         case 'categories': return [{ id: categoryId, name: 'Mercados', active: true, deleted_at: null }]
-        case 'supermarkets': return [{ id: marketId, city_id: cityId, name: 'Mercado teste', active: true, deleted_at: null }]
+        case 'supermarkets': return [{ id: marketId, city_id: cityId, category_id: categoryId, name: 'Mercado teste', active: true, deleted_at: null }]
+        case 'admin_dashboard': return { visitors: 0, visits: 0, views: 0, published: 0, scheduled: 0, expiring: 0, removed: 0, failed: 0, markets: 1, flyer_due: [] }
         case 'flyers':
           return record && request.headers()['accept']?.includes('object') ? record : record ? [record] : []
         case 'flyer_files':
@@ -78,25 +79,25 @@ async function openFlyers(page: Page, original?: Buffer) {
   })
   await page.goto('/admin/login')
   await submitLogin(page)
-  await page.getByRole('link', { name: 'Encartes', exact: true }).click()
-  await page.getByRole('button', { name: 'Novo encarte' }).click()
+  await page.getByRole('link', { name: 'Adicionar encarte' }).click()
   return () => receivedOriginal
 }
 
 test('preserves uploaded bytes, falls back to local OCR and publishes confirmed validity', async ({ page }) => {
   test.setTimeout(60000)
-  const original = await sharp(Buffer.from(`<svg width="1100" height="400" xmlns="http://www.w3.org/2000/svg"><rect width="1100" height="400" fill="white"/><text x="35" y="172" font-family="Arial" font-size="45" fill="black" font-weight="bold">VALIDO DE ${formatted(start)} A ${formatted(until)}</text></svg>`)).png().toBuffer()
+  const original = await sharp(Buffer.from(`<svg width="1100" height="400" xmlns="http://www.w3.org/2000/svg"><rect width="1100" height="400" fill="white"/><text x="35" y="86" font-family="Arial" font-size="58" fill="black" font-weight="bold">FEIRA DE DEZEMBRO</text><text x="35" y="285" font-family="Arial" font-size="45" fill="black" font-weight="bold">VALIDO DE ${formatted(start)} A ${formatted(until)}</text></svg>`)).png().toBuffer()
   const uploaded = await openFlyers(page, original)
-  await page.getByRole('textbox', { name: 'Título' }).fill('Encarte de teste')
-  await page.getByRole('combobox', { name: 'Supermercado' }).selectOption(marketId)
-  await page.getByRole('combobox', { name: 'Categoria' }).selectOption(categoryId)
   await page.locator('input[type=file]').setInputFiles({ name: 'encarte.png', mimeType: 'image/png', buffer: original })
   await expect(page.getByText('encarte.png')).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Título' })).toHaveValue('FEIRA DE DEZEMBRO', { timeout: 20000 })
+  await expect(page.getByLabel('Data de início')).toHaveValue(start)
+  await expect(page.getByLabel('Válido até')).toHaveValue(until)
+  await expect(page.getByRole('combobox', { name: 'Supermercado' })).toHaveValue(marketId)
+  await expect(page.getByRole('combobox', { name: 'Categoria' })).toHaveValue(categoryId)
+  await expect(page.getByText(/OCR local ·/)).toBeVisible()
   await page.getByRole('button', { name: 'Salvar encarte' }).click()
   await expect(page.getByText('Originais e miniaturas salvos.')).toBeVisible()
   expect(uploaded()).toBe(true)
-  await expect(page.getByLabel('Válido até')).toHaveValue(until, { timeout: 20000 })
-  await expect(page.getByText(/OCR local ·/)).toBeVisible()
   await page.getByRole('button', { name: 'Publicar agora' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Confirmar' }).click()
   await expect(page.getByText('Encarte publicado.')).toBeVisible()

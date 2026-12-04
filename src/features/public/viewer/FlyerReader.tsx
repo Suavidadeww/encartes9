@@ -179,7 +179,7 @@ export default function FlyerReader({ files, title, closeTo }: {
 
   return (
     <section ref={reader} className={`flyer-reader${expanded ? ' flyer-reader-expanded' : ''}`} aria-label={`Visualizador de ${title}`}>
-      <div className="flyer-toolbar">
+      <div className="flyer-toolbar contrast-surface">
         <Link to={closeTo} className="public-button">Fechar</Link>
         <button type="button" className="public-button" onClick={() => changePage(-1)} disabled={index === 0}>Anterior</button>
         <span role="status" className="flyer-page-count">{label}</span>
@@ -196,13 +196,13 @@ export default function FlyerReader({ files, title, closeTo }: {
       {error ? (
         <div className="public-message m-3">
           <p role="alert">Não foi possível carregar esta página do encarte.</p>
-          <button type="button" className="public-button public-button-dark" onClick={() => setAttempt(previous => previous + 1)}>Tentar novamente</button>
+          <button type="button" className="public-button public-button-primary" onClick={() => setAttempt(previous => previous + 1)}>Tentar novamente</button>
         </div>
       ) : (
         <>
           {ready !== key && <progress className="flyer-progress" aria-label="Carregamento da página" max={100}
             value={pdf?.progress && pdf.progress < 100 ? pdf.progress : undefined} />}
-          <div className="flyer-viewport" ref={viewport} tabIndex={0} role="region" aria-label="Área de leitura"
+          <div className="flyer-viewport contrast-surface" ref={viewport} tabIndex={0} role="region" aria-label="Área de leitura"
             onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd}
             onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd}>
             <div key={key} ref={box} className="flyer-paper" style={{ width, aspectRatio: aspect }}>

@@ -32,7 +32,7 @@ function Preferences({ value, onSave, onClose }: {
           <span><strong className="block">Estatísticas de uso</strong>Permite contar visitas e leituras de encartes com um identificador temporário.</span>
         </label>
         <div className="flex flex-wrap gap-2">
-          <button type="submit" className="public-button public-button-dark">Salvar escolhas</button>
+          <button type="submit" className="public-button public-button-primary">Salvar escolhas</button>
           <button type="button" className="public-button" onClick={onClose}>Fechar</button>
         </div>
       </form>

@@ -1,8 +1,9 @@
 import { useEffect, useId, useState } from 'react'
 import type { ReactNode } from 'react'
+import { ChevronDown, FileText, LayoutDashboard } from 'lucide-react'
 import type { Session } from '@supabase/supabase-js'
 import { useQuery } from '@tanstack/react-query'
-import { Navigate, NavLink, Route, Routes } from 'react-router-dom'
+import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { adminSupabase } from '../../lib/admin-supabase'
 import type { AdminSupabase } from '../../lib/admin-supabase'
 import { AdsSettingsPage } from '../ads/AdsSettingsPage'
@@ -44,11 +45,70 @@ function SignOutButton({ client }: { client: AdminSupabase }) {
 
   return (
     <>
-      <button type="button" disabled={busy} onClick={() => void signOut()} className="rounded-lg border border-ink/20 bg-paper px-4 py-2 text-sm font-semibold">
+      <button type="button" disabled={busy} onClick={() => void signOut()} className="rounded-lg border border-ink/20 bg-paper px-4 py-2 text-sm font-semibold text-ink">
         {busy ? 'Saindo…' : 'Sair'}
       </button>
-      {failed && <p role="alert" className="mt-3 text-red-800">Não foi possível sair. Tente novamente.</p>}
+      {failed && <p role="alert" className="rounded-lg bg-paper px-3 py-2 text-sm text-red-800">Não foi possível sair. Tente novamente.</p>}
     </>
+  )
+}
+
+const primaryLinks = [
+  { path: '/admin', label: 'Painel', icon: LayoutDashboard },
+  { path: '/admin/encartes', label: 'Encartes', icon: FileText },
+]
+
+function AdminNavigation({ client, owner }: { client: AdminSupabase; owner: boolean }) {
+  const { pathname } = useLocation()
+  const groups = [{
+    label: 'Catálogo',
+    links: [
+      { path: '/admin/supermercados', label: 'Supermercados' },
+      { path: '/admin/categorias', label: 'Categorias' },
+      ...(owner ? [{ path: '/admin/cidades', label: 'Cidades' }] : []),
+    ],
+  }, ...(owner ? [{
+    label: 'Comercial',
+    links: [
+      { path: '/admin/campanhas', label: 'Anunciantes e campanhas' },
+      { path: '/admin/publicidade', label: 'Publicidade' },
+      { path: '/admin/planos', label: 'Planos' },
+      { path: '/admin/assinaturas', label: 'Assinaturas' },
+      { path: '/admin/financeiro', label: 'Financeiro' },
+    ],
+  }, {
+    label: 'Acompanhamento',
+    links: [
+      { path: '/admin/estatisticas', label: 'Estatísticas' },
+      { path: '/admin/configuracoes/ia', label: 'Inteligência artificial' },
+    ],
+  }] : [])]
+  const navClass = ({ isActive }: { isActive: boolean }) =>
+    `flex min-h-10 items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold ${isActive ? 'bg-brand text-ink' : 'hover:bg-paper/10'}`
+  const groupLinks = groups.map(group => (
+    <div key={group.label} className="grid gap-1">
+      <p className="px-3 text-xs font-semibold text-muted-inverse">{group.label}</p>
+      {group.links.map(link => <NavLink key={link.path} to={link.path} end className={navClass}>{link.label}</NavLink>)}
+    </div>
+  ))
+
+  return (
+    <div className="contrast-surface p-4 lg:border-t lg:border-paper/15 lg:py-6">
+      <nav aria-label="Painel administrativo" className="grid gap-4">
+        <div className="flex flex-wrap gap-1 lg:grid">
+          {primaryLinks.map(({ path, label, icon: Icon }) => (
+            <NavLink key={path} to={path} end className={navClass}><Icon aria-hidden="true" size={17} />{label}</NavLink>
+          ))}
+          <details className="group lg:hidden" key={pathname}>
+            <summary className="flex min-h-10 cursor-pointer list-none items-center gap-1 rounded-lg px-3 py-2 text-sm font-semibold hover:bg-paper/10 [&::-webkit-details-marker]:hidden">
+              Menu <ChevronDown aria-hidden="true" size={15} className="group-open:rotate-180" />
+            </summary>
+            <div className="mt-3 grid gap-4">{groupLinks}<div><SignOutButton client={client} /></div></div>
+          </details>
+        </div>
+        <div className="hidden gap-5 lg:grid">{groupLinks}<div className="border-t border-paper/20 pt-4"><SignOutButton client={client} /></div></div>
+      </nav>
+    </div>
   )
 }
 
@@ -91,69 +151,40 @@ function VerifiedAdmin({ client, session, revision }: { client: AdminSupabase; s
 
   const owner = role.data === 'owner'
   const catalogScope = `${session.user.id}:${role.data}`
-  const navItems = [
-    { path: '/admin', label: 'Painel' },
-    ...(owner ? [{ path: '/admin/cidades', label: 'Cidades' }] : []),
-    { path: '/admin/categorias', label: 'Categorias' },
-    { path: '/admin/supermercados', label: 'Supermercados' },
-    { path: '/admin/encartes', label: 'Encartes' },
-    ...(owner ? [{ path: '/admin/publicidade', label: 'Publicidade' },
-      { path: '/admin/campanhas', label: 'Anunciantes e campanhas' },
-      { path: '/admin/planos', label: 'Planos' },
-      { path: '/admin/assinaturas', label: 'Assinaturas' },
-      { path: '/admin/financeiro', label: 'Financeiro' },
-      { path: '/admin/estatisticas', label: 'Estatísticas' }] : []),
-    ...(owner ? [{ path: '/admin/configuracoes/ia', label: 'Inteligência artificial' }] : []),
-  ]
-
   return (
-    <>
-      <div className="border-b border-ink/10 bg-ice">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-gutter py-2">
-          <nav aria-label="Painel administrativo" className="flex flex-wrap gap-1">
-            {navItems.map(item => (
-              <NavLink
-                to={item.path}
-                key={item.path}
-                end
-                className={({ isActive }) => `rounded-lg px-3 py-2 text-sm font-semibold ${isActive ? 'bg-ink text-paper' : 'text-ink hover:bg-paper'}`}
-              >
-                {item.label}
-              </NavLink>
-            ))}
-          </nav>
-          <SignOutButton client={client} />
-        </div>
+    <div className="mx-auto min-h-[calc(100dvh-4.5rem)] max-w-[100rem] lg:grid lg:grid-cols-[15rem_minmax(0,1fr)]">
+      <AdminNavigation client={client} owner={owner} />
+      <div className="min-w-0">
+        <Routes>
+          <Route path="login" element={<Navigate to="/admin" replace />} />
+          <Route index element={<DashboardPage client={client} scope={catalogScope} owner={owner} />} />
+          <Route path="estatisticas" element={owner ? <StatisticsPage client={client} scope={catalogScope} />
+            : <AdminPage title="Acesso restrito"><p>Os relatórios são exclusivos do proprietário.</p></AdminPage>} />
+          <Route path="cidades" element={owner
+            ? <CatalogPage key="cities" kind="cities" client={client} scope={catalogScope} owner={owner} />
+            : <AdminPage title="Acesso restrito"><p>A gestão de cidades é exclusiva do proprietário.</p></AdminPage>} />
+          <Route path="categorias" element={<CatalogPage key="categories" kind="categories" client={client} scope={catalogScope} owner={owner} />} />
+          <Route path="supermercados" element={<CatalogPage key="supermarkets" kind="supermarkets" client={client} scope={catalogScope} owner={owner} />} />
+          <Route path="encartes" element={<FlyersPage client={client} scope={catalogScope} />} />
+          <Route path="publicidade" element={owner
+            ? <AdsSettingsPage client={client} scope={catalogScope} />
+            : <AdminPage title="Acesso restrito"><p>A publicidade é gerenciada pelo proprietário.</p></AdminPage>} />
+          <Route path="campanhas" element={owner
+            ? <CampaignsPage client={client} scope={catalogScope} />
+            : <AdminPage title="Acesso restrito"><p>As campanhas são gerenciadas pelo proprietário.</p></AdminPage>} />
+          <Route path="planos" element={owner ? <PlansPage client={client} scope={catalogScope} />
+            : <AdminPage title="Acesso restrito"><p>Os planos são gerenciados pelo proprietário.</p></AdminPage>} />
+          <Route path="assinaturas" element={owner ? <SubscriptionsPage client={client} scope={catalogScope} />
+            : <AdminPage title="Acesso restrito"><p>As assinaturas são gerenciadas pelo proprietário.</p></AdminPage>} />
+          <Route path="financeiro" element={owner ? <FinancePage client={client} scope={catalogScope} />
+            : <AdminPage title="Acesso restrito"><p>O financeiro é exclusivo do proprietário.</p></AdminPage>} />
+          <Route path="configuracoes/ia" element={owner
+            ? <AiSettingsPage client={client} scope={catalogScope} />
+            : <AdminPage title="Acesso restrito"><p>As configurações são exclusivas do proprietário.</p></AdminPage>} />
+          <Route path="*" element={<AdminPage title="Página administrativa não encontrada"><p>Escolha uma seção no menu.</p></AdminPage>} />
+        </Routes>
       </div>
-      <Routes>
-        <Route path="login" element={<Navigate to="/admin" replace />} />
-        <Route index element={<DashboardPage client={client} scope={catalogScope} owner={owner} />} />
-        <Route path="estatisticas" element={owner ? <StatisticsPage client={client} scope={catalogScope} />
-          : <AdminPage title="Acesso restrito"><p>Os relatórios são exclusivos do proprietário.</p></AdminPage>} />
-        <Route path="cidades" element={owner
-          ? <CatalogPage key="cities" kind="cities" client={client} scope={catalogScope} owner={owner} />
-          : <AdminPage title="Acesso restrito"><p>A gestão de cidades é exclusiva do proprietário.</p></AdminPage>} />
-        <Route path="categorias" element={<CatalogPage key="categories" kind="categories" client={client} scope={catalogScope} owner={owner} />} />
-        <Route path="supermercados" element={<CatalogPage key="supermarkets" kind="supermarkets" client={client} scope={catalogScope} owner={owner} />} />
-        <Route path="encartes" element={<FlyersPage client={client} scope={catalogScope} />} />
-        <Route path="publicidade" element={owner
-          ? <AdsSettingsPage client={client} scope={catalogScope} />
-          : <AdminPage title="Acesso restrito"><p>A publicidade é gerenciada pelo proprietário.</p></AdminPage>} />
-        <Route path="campanhas" element={owner
-          ? <CampaignsPage client={client} scope={catalogScope} />
-          : <AdminPage title="Acesso restrito"><p>As campanhas são gerenciadas pelo proprietário.</p></AdminPage>} />
-        <Route path="planos" element={owner ? <PlansPage client={client} scope={catalogScope} />
-          : <AdminPage title="Acesso restrito"><p>Os planos são gerenciados pelo proprietário.</p></AdminPage>} />
-        <Route path="assinaturas" element={owner ? <SubscriptionsPage client={client} scope={catalogScope} />
-          : <AdminPage title="Acesso restrito"><p>As assinaturas são gerenciadas pelo proprietário.</p></AdminPage>} />
-        <Route path="financeiro" element={owner ? <FinancePage client={client} scope={catalogScope} />
-          : <AdminPage title="Acesso restrito"><p>O financeiro é exclusivo do proprietário.</p></AdminPage>} />
-        <Route path="configuracoes/ia" element={owner
-          ? <AiSettingsPage client={client} scope={catalogScope} />
-          : <AdminPage title="Acesso restrito"><p>As configurações são exclusivas do proprietário.</p></AdminPage>} />
-        <Route path="*" element={<AdminPage title="Página administrativa não encontrada"><p>Escolha uma seção no menu.</p></AdminPage>} />
-      </Routes>
-    </>
+    </div>
   )
 }
 

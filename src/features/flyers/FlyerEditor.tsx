@@ -1,6 +1,8 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { ArrowLeft, ChevronDown, Upload } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import type { AdminSupabase } from '../../lib/admin-supabase'
 import { CatalogDialog, inputClass, primaryButton, secondaryButton } from '../catalog/CatalogDialog'
 import { optionLabel, toSlug } from '../catalog/catalog-data'
@@ -12,7 +14,7 @@ import {
 import type {
   Dates, Fields, Flyer, FlyerFile, FlyerLimits, FlyerOperation, loadMarketOptions, Suggestion,
 } from './flyer-data'
-import { extractValidity } from './extract'
+import { extractFlyer, titleFromFilename } from './extract'
 import { readOriginal, selectFiles } from './media'
 import type { PickedFile } from './media'
 import { regenerateThumbs, uploadFlyer } from './upload'
@@ -20,6 +22,21 @@ import { FlyerFiles, FlyerPreview } from './FlyerFiles'
 
 type Choices = CatalogOptions & { markets: Awaited<ReturnType<typeof loadMarketOptions>> }
 const emptyDates: Dates = { start: '', end: '', source: 'manual', confidence: null, evidence: null }
+
+function defaultCategory(choices: Choices, marketId: string) {
+  const active = choices.categories.filter(category => category.active && !category.deleted_at)
+  const marketCategory = choices.markets.find(market => market.id === marketId)?.category_id
+  return active.find(category => category.id === marketCategory)?.id ?? (active.length === 1 ? active[0].id : '')
+}
+
+function initialFields(flyer: Flyer | null, choices: Choices): Fields {
+  const active = choices.markets.filter(market => market.active && !market.deleted_at)
+  const market = flyer?.supermarket_id ?? (active.length === 1 ? active[0].id : '')
+  return {
+    title: flyer?.title ?? '', slug: flyer?.slug ?? '', description: flyer?.description ?? '',
+    market, category: flyer?.category_id ?? defaultCategory(choices, market),
+  }
+}
 function initialDates(flyer: Flyer | null): Dates {
   return flyer ? {
     start: flyer.valid_from ? saoPauloDay(new Date(flyer.valid_from)) : '',
@@ -44,20 +61,18 @@ function reordered<T>(files: T[], from: number, to: number) {
 const operationText = { publish: 'Publicar agora', schedule: 'Agendar', unpublish: 'Despublicar', archive: 'Excluir', duplicate: 'Duplicar' }
 type Confirmation = Exclude<FlyerOperation, 'save'> | 'duplicate'
 
-export function FlyerEditor({ client, initial, choices, limits, onClose, onChange }: {
+export function FlyerEditor({ client, initial, choices, limits, onClose, onChange, onRefreshChoices }: {
   client: AdminSupabase
   initial: Flyer | null
   choices: Choices
   limits: FlyerLimits
   onClose: () => void
   onChange: () => void
+  onRefreshChoices: () => void
 }) {
   const cache = useQueryClient()
   const [record, setRecord] = useState(initial)
-  const [fields, setFields] = useState<Fields>({
-    title: initial?.title ?? '', slug: initial?.slug ?? '', description: initial?.description ?? '',
-    market: initial?.supermarket_id ?? '', category: initial?.category_id ?? '',
-  })
+  const [fields, setFields] = useState(() => initialFields(initial, choices))
   const [dates, setDates] = useState(() => initialDates(initial))
   const [picked, setPicked] = useState<PickedFile[]>([])
   const [preview, setPreview] = useState<PickedFile | FlyerFile>()
@@ -68,10 +83,14 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
-  const dateRevision = useRef(0)
-  const readingVersion = useRef(0)
+  const datesEdited = useRef(Boolean(initial?.valid_from || initial?.valid_until))
+  const titleEdited = useRef(Boolean(initial))
+  const marketEdited = useRef(Boolean(initial))
+  const categoryEdited = useRef(Boolean(initial))
+  const analysis = useRef<AbortController>()
   const endInput = useRef<HTMLInputElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
+  useEffect(() => () => analysis.current?.abort(), [])
 
   const files = useQuery({
     queryKey: ['flyer-files', record?.id, record?.updated_at],
@@ -87,33 +106,75 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
   const defaultValidity = !limits.require_manual_dates && !dates.end
   const canPublish = Boolean(record && stored.length && !picked.length && !locked)
   const today = saoPauloDay()
+  const needsSchedule = dates.start > today
+  const pastValidity = Boolean(dates.end && dates.end < today)
+  const missingMarket = !choices.markets.some(item => !item.deleted_at)
+  const missingCategory = !choices.categories.some(item => item.active && !item.deleted_at)
 
-  async function readValidity(source: PickedFile[], fill: boolean) {
+  async function readDocument(source: PickedFile[], fill: boolean) {
     if (!source.length) return
-    const version = ++readingVersion.current
-    const revision = dateRevision.current
+    analysis.current?.abort()
+    const job = new AbortController()
+    analysis.current = job
     setReading(true)
-    setReadMessage('Lendo validade…')
+    setReadMessage('Lendo título e validade…')
     setSuggestion(undefined)
     try {
-      const next = await extractValidity(client, source, limits.max_validity_days)
-      if (readingVersion.current !== version) return
-      if (!next) { setReadMessage('Nenhuma data clara foi encontrada. Informe a validade.'); return }
-      setSuggestion(next)
-      setReadMessage(next.value.confidence >= 0.85 ? 'Data sugerida. Revise antes de publicar.' : 'Confiança baixa. Confira a validade impressa antes de publicar.')
-      if (fill && dateRevision.current === revision) setDates(fromSuggestion(next))
+      const result = await extractFlyer(client, source, limits.max_validity_days, job.signal)
+      if (job.signal.aborted) return
+      if (fill) {
+        const words = `-${toSlug(source[0].name + ' ' + result.text)}-`
+        const matching = choices.markets.filter(market => market.active && !market.deleted_at && words.includes(`-${toSlug(market.name)}-`))
+        const detectedMarket = matching.length === 1 ? matching[0].id : initialFields(null, choices).market
+        const title = result.title || titleFromFilename(source[0].name) || 'Encarte de ofertas'
+        const retainTitle = titleEdited.current
+        const retainMarket = marketEdited.current
+        const retainCategory = retainMarket || categoryEdited.current
+        setFields(previous => ({
+          ...previous,
+          title: retainTitle ? previous.title : title,
+          market: retainMarket ? previous.market : detectedMarket,
+          category: retainCategory ? previous.category : defaultCategory(choices, detectedMarket),
+        }))
+      }
+      setSuggestion(result.validity)
+      if (fill && result.validity && !datesEdited.current) setDates(fromSuggestion(result.validity))
+      setReadMessage(result.validity ? 'Leitura concluída. Confira os dados antes de publicar.' : 'Não encontrei a validade impressa. Preencha as datas abaixo.')
     } catch {
-      if (readingVersion.current === version) setReadMessage('Não foi possível ler a validade. Informe as datas.')
+      if (!job.signal.aborted) setReadMessage('Não foi possível ler o arquivo. Preencha os dados abaixo.')
     } finally {
-      if (readingVersion.current === version) setReading(false)
+      if (!job.signal.aborted) setReading(false)
     }
+  }
+
+  function selectDocuments(next: PickedFile[]) {
+    setPicked(next)
+    if (!record) {
+      if (!titleEdited.current) setFields(previous => ({ ...previous, title: next.length ? titleFromFilename(next[0].name) : '' }))
+      if (!datesEdited.current) setDates(emptyDates)
+    }
+    if (next.length) { void readDocument(next, !record || record.status === 'draft'); return }
+    analysis.current?.abort()
+    setReading(false)
+    setSuggestion(undefined)
+    setReadMessage('')
+  }
+
+  async function chooseFiles(selected: File[]) {
+    if (!selected.length || busy || locked) return
+    setBusy(true)
+    setError('')
+    try { selectDocuments(await selectFiles(selected, limits)) }
+    catch (reason) { setError(flyerError(reason)) }
+    finally { setBusy(false) }
   }
 
   async function run(operation: FlyerOperation, event?: FormEvent) {
     event?.preventDefault()
-    if (busy) return
+    if (busy || reading) return
     const sending = picked
-    const payload = { ...fields, slug: fields.slug.trim() || toSlug(fields.title).slice(0, 140) }
+    const slugPart = toSlug(fields.title).slice(0, 129).replace(/-$/, '') || 'encarte'
+    const payload = { ...fields, slug: fields.slug.trim() || (dates.end ? `${slugPart}-${dates.end}` : slugPart) }
     if ((operation === 'publish' || operation === 'schedule') && dates.end &&
       !validityInRange({ valid_from: dates.start || null, valid_until: dates.end, confidence: 0, evidence: '' }, today, limits.max_validity_days)) {
       setError('Confira a data de início, a de término e a duração máxima.')
@@ -126,7 +187,7 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
       if (operation === 'archive') { onChange(); onClose(); return }
       setFields(previous => ({ ...previous, slug: updated.slug }))
       if (operation !== 'save') {
-        readingVersion.current++
+        analysis.current?.abort()
         setReading(false)
         setReadMessage('')
         setDates(initialDates(updated))
@@ -138,7 +199,6 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
         setPicked([])
         void cache.invalidateQueries({ queryKey: ['flyer-files', updated.id] })
         setMessage(upload.thumbnailFailures ? 'Originais guardados. Você pode regerar as miniaturas que falharam.' : 'Originais e miniaturas salvos.')
-        void readValidity(sending, (!dates.start && !dates.end) || dates.source !== 'manual')
       } else setMessage(operation === 'publish' ? 'Encarte publicado.' : operation === 'schedule' ? 'Encarte agendado.' : operation === 'unpublish' ? 'Encarte despublicado.' : 'Encarte salvo.')
       setConfirmation(undefined)
       onChange()
@@ -155,6 +215,14 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
       blob: await readOriginal(client, file.storage_path), pages: file.page_count,
     })
     return originals
+  }
+
+  async function readStored() {
+    setBusy(true)
+    setReadMessage('Preparando a leitura…')
+    try { await readDocument(await storedPicks(), false) }
+    catch { setReadMessage('Não foi possível abrir os originais.') }
+    finally { setBusy(false) }
   }
 
   async function more(action: 'reorder' | 'regenerate' | 'duplicate', from?: number, to?: number, file?: FlyerFile) {
@@ -189,7 +257,7 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
   }
 
   function editDates(key: 'start' | 'end', value: string) {
-    dateRevision.current++
+    datesEdited.current = true
     setDates(previous => ({ ...previous, [key]: value, source: 'manual', confidence: null, evidence: null }))
   }
 
@@ -200,118 +268,146 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
   }
 
   return (
-    <main className="mx-auto max-w-5xl px-gutter py-8">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-3xl font-bold tracking-tight">{record ? 'Editar encarte' : 'Novo encarte'}</h1>
-        <button className={secondaryButton} type="button" disabled={busy} onClick={onClose}>Voltar aos encartes</button>
-      </div>
+    <main className="mx-auto max-w-4xl px-gutter py-6 sm:py-8">
+      <button className="mb-3 inline-flex min-h-10 items-center gap-2 text-sm font-semibold underline underline-offset-4" type="button" disabled={busy} onClick={onClose}>
+        <ArrowLeft aria-hidden="true" size={16} /> Voltar aos encartes
+      </button>
+      <h1 className="text-3xl font-bold tracking-tight">{record ? 'Editar encarte' : 'Novo encarte'}</h1>
       {locked && <p role="alert" className="mt-4 rounded-lg bg-ice p-3">Este encarte está em processo de purga.</p>}
       {message && <p role="status" className="mt-4 rounded-lg bg-ice p-3">{message}</p>}
       {error && !confirmation && <p role="alert" className="mt-4 text-red-800">{error}</p>}
       <form ref={formRef} className="mt-6 space-y-6" onSubmit={event => void run('save', event)}>
-        <fieldset disabled={busy || locked} className="grid gap-4 rounded-panel border border-ink/10 p-4 sm:grid-cols-2">
-          <legend className="px-2 font-semibold">Cadastro</legend>
-          <label className="grid gap-1 text-sm font-semibold">Título
-            <input className={inputClass} value={fields.title} maxLength={160} required onChange={e => setFields({ ...fields, title: e.target.value })} />
+        <fieldset disabled={busy || locked} className="min-w-0 space-y-4">
+          <legend className="mb-2 text-lg font-bold">Arquivo do encarte</legend>
+          <label className="relative grid cursor-pointer justify-items-center gap-2 rounded-panel border-2 border-dashed border-ink/35 bg-ice px-4 py-6 text-center hover:border-ink focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink sm:py-8"
+            onDragOver={event => event.preventDefault()}
+            onDrop={event => {
+              event.preventDefault()
+              void chooseFiles(Array.from(event.dataTransfer.files))
+            }}>
+            <Upload aria-hidden="true" size={26} />
+            <span className="font-semibold">{stored.length ? 'Substituir arquivos' : 'Selecionar arquivos'}</span>
+            <span className="text-sm text-muted">Arraste um PDF ou imagens JPG, PNG ou WebP.</span>
+            <input className="absolute inset-0 h-full w-full cursor-pointer opacity-0" type="file" aria-label={stored.length ? 'Substituir arquivos' : 'Selecionar arquivos'}
+              aria-describedby="flyer-file-limits" accept=".pdf,.jpg,.jpeg,.png,.webp" multiple onChange={event => {
+                const selected = Array.from(event.target.files ?? [])
+                event.target.value = ''
+                void chooseFiles(selected)
+              }} />
           </label>
-          <label className="grid gap-1 text-sm font-semibold">Endereço na URL
-            <input className={inputClass} value={fields.slug} maxLength={140} readOnly={Boolean(record && record.status !== 'draft')}
-              placeholder="Gerado pelo título se vazio" onChange={e => setFields({ ...fields, slug: e.target.value })} />
-          </label>
-          <label className="grid gap-1 text-sm font-semibold">Supermercado
-            <select className={inputClass} value={fields.market} required disabled={Boolean(record)}
-              onChange={e => setFields({ ...fields, market: e.target.value })}>
-              <option value="">Selecione</option>
-              {choices.markets.filter(item => !item.deleted_at || item.id === fields.market).map(item => {
-                const city = choices.cities.find(city => city.id === item.city_id)
-                return <option key={item.id} value={item.id}>{item.name}{city ? ` · ${optionLabel(city)}` : ''}</option>
-              })}
-            </select>
-          </label>
-          <label className="grid gap-1 text-sm font-semibold">Categoria
-            <select className={inputClass} value={fields.category} required onChange={e => setFields({ ...fields, category: e.target.value })}>
-              <option value="">Selecione</option>
-              {choices.categories.filter(item => (item.active && !item.deleted_at) || item.id === fields.category)
-                .map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-          </label>
-          <label className="grid gap-1 text-sm font-semibold sm:col-span-2">Descrição
-            <textarea className={inputClass} rows={3} maxLength={2000} value={fields.description} onChange={e => setFields({ ...fields, description: e.target.value })} />
-          </label>
-        </fieldset>
-
-        <fieldset disabled={busy || locked} className="space-y-3 rounded-panel border border-ink/10 p-4">
-          <legend className="px-2 font-semibold">Arquivos</legend>
-          <label className="grid gap-2 text-sm font-semibold">{stored.length ? 'Substituir arquivos' : 'Selecionar arquivos'}
-            <input className={inputClass} type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" multiple onChange={event => {
-              const selected = Array.from(event.target.files ?? [])
-              event.target.value = ''
-              if (selected.length) {
-                setBusy(true); setError('')
-                void selectFiles(selected, limits).then(setPicked, reason => setError(flyerError(reason))).finally(() => setBusy(false))
-              }
-            }} />
-          </label>
-          <p className="text-sm text-muted">Um PDF de até {limits.pdf_mb} MB ou imagens de até {limits.image_mb} MB cada. Até {limits.max_pages} páginas.</p>
+          <p id="flyer-file-limits" className="text-sm text-muted">PDF de até {limits.pdf_mb} MB ou imagens de até {limits.image_mb} MB cada. Até {limits.max_pages} páginas.</p>
           {picked.length ? (
-            <>
-              <FlyerFiles files={picked} disabled={busy} allowRemove onPreview={setPreview} onChange={(from, to) => setPicked(reordered(picked, from, to))} />
-              <button type="button" className={secondaryButton} onClick={() => setPicked([])}>Cancelar seleção</button>
-            </>
+            <FlyerFiles files={picked} disabled={busy || locked} allowRemove onPreview={setPreview}
+              onChange={(from, to) => selectDocuments(reordered(picked, from, to))} />
           ) : stored.length ? (
             <FlyerFiles files={stored} disabled={busy || locked} allowRemove={false} onPreview={setPreview}
               onChange={(from, to) => void more('reorder', from, to)} onRegenerate={file => void more('regenerate', undefined, undefined, file)} />
           ) : files.isError ? <p role="alert">Não foi possível listar os arquivos.</p>
-            : record && files.isPending ? <p role="status">Carregando arquivos…</p> : <p>Nenhum arquivo enviado.</p>}
+            : record && files.isPending ? <p role="status">Carregando arquivos…</p> : null}
         </fieldset>
 
-        <fieldset disabled={busy || locked} className="space-y-3 rounded-panel border border-ink/10 p-4">
-          <legend className="px-2 font-semibold">Validade</legend>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="grid gap-1 text-sm font-semibold">Data de início
+        <fieldset disabled={busy || locked} className="min-w-0 rounded-panel border border-ink/15 p-4 sm:p-5">
+          <legend className="px-2 text-lg font-bold">Confira os dados</legend>
+          {readMessage && <p role="status" className="mb-4 rounded-lg bg-ice p-3 text-sm">{readMessage}</p>}
+          {!record && (missingMarket || missingCategory) && (
+            <div className="mb-4 space-y-2 rounded-lg bg-ice p-3 text-sm">
+              <p>Para salvar, complete o catálogo. Você pode continuar a leitura do arquivo nesta aba.</p>
+              <div className="flex flex-wrap gap-2">
+                {missingCategory && <Link target="_blank" rel="noopener" className={`${secondaryButton} inline-flex items-center`} to="/admin/categorias">Cadastrar categoria <span className="sr-only">(nova aba)</span></Link>}
+                {missingMarket && <Link target="_blank" rel="noopener" className={`${secondaryButton} inline-flex items-center`} to="/admin/supermercados">Cadastrar supermercado <span className="sr-only">(nova aba)</span></Link>}
+                <button type="button" className={secondaryButton} onClick={onRefreshChoices}>Atualizar opções</button>
+              </div>
+            </div>
+          )}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="grid min-w-0 gap-1 text-sm font-semibold sm:col-span-2">Título
+              <input className={inputClass} value={fields.title} maxLength={160} required onChange={event => {
+                titleEdited.current = true
+                setFields({ ...fields, title: event.target.value })
+              }} />
+            </label>
+            <label className="grid min-w-0 gap-1 text-sm font-semibold">Supermercado
+              <select className={inputClass} value={fields.market} required disabled={Boolean(record)}
+                onChange={event => {
+                  const market = event.target.value
+                  marketEdited.current = true
+                  setFields({ ...fields, market, category: categoryEdited.current ? fields.category : defaultCategory(choices, market) })
+                }}>
+                <option value="">Selecione</option>
+                {choices.markets.filter(item => !item.deleted_at || item.id === fields.market).map(item => {
+                  const city = choices.cities.find(city => city.id === item.city_id)
+                  return <option key={item.id} value={item.id}>{item.name}{city ? ` · ${optionLabel(city)}` : ''}</option>
+                })}
+              </select>
+            </label>
+            <label className="grid min-w-0 gap-1 text-sm font-semibold">Categoria
+              <select className={inputClass} value={fields.category} required onChange={event => {
+                categoryEdited.current = true
+                setFields({ ...fields, category: event.target.value })
+              }}>
+                <option value="">Selecione</option>
+                {choices.categories.filter(item => (item.active && !item.deleted_at) || item.id === fields.category)
+                  .map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </label>
+            <label className="grid min-w-0 gap-1 text-sm font-semibold">Data de início
               <input className={inputClass} type="date" value={dates.start} onChange={e => editDates('start', e.target.value)} />
             </label>
-            <label className="grid gap-1 text-sm font-semibold">Válido até
+            <label className="grid min-w-0 gap-1 text-sm font-semibold">Válido até
               <input className={inputClass} ref={endInput} type="date" value={dates.end} onChange={e => editDates('end', e.target.value)} />
             </label>
           </div>
-          {expired && <p className="text-amber-900">O encarte está vencido.</p>}
-          <p className="text-sm text-muted">Horário de São Paulo. Ao vencer, o encarte e seus arquivos serão apagados permanentemente.</p>
-          {defaultValidity && <p className="text-sm text-amber-900">Sem término informado, a publicação usará a validade padrão de até {Math.min(limits.default_validity_days, limits.max_validity_days)} dias.</p>}
-          {readMessage && <p role="status" className={suggestion && suggestion.value.confidence < 0.85 ? 'text-amber-900' : ''}>{readMessage}</p>}
-          {!suggestion && dates.confidence !== null && (
-            <p className="text-sm text-muted">{dates.source === 'ai' ? 'IA' : 'OCR local'} · {Math.round(dates.confidence * 100)}%{dates.evidence ? ` · ${dates.evidence}` : ''}</p>
+          {(expired || pastValidity) && <p className="mt-3 text-sm text-amber-900">O encarte está vencido.</p>}
+          {defaultValidity && record && !reading && <p className="mt-3 text-sm text-muted">Sem término informado, a publicação pode usar a validade padrão de até {Math.min(limits.default_validity_days, limits.max_validity_days)} dias.</p>}
+          {dates.confidence !== null && (
+            <p className="mt-3 break-words text-sm text-muted">{dates.source === 'ai' ? 'IA' : 'OCR local'} · {Math.round(dates.confidence * 100)}%{dates.evidence ? ` · ${dates.evidence}` : ''}</p>
           )}
-          {suggestion && (
-            <div className="rounded-lg bg-ice p-3 text-sm">
-              <p>{suggestion.source === 'ai' ? 'IA' : 'OCR local'} · {Math.round(suggestion.value.confidence * 100)}% · {suggestion.value.valid_from ?? 'Início em aberto'} até {suggestion.value.valid_until}</p>
-              {suggestion.value.evidence && <p className="mt-1">{suggestion.value.evidence}</p>}
-              <button type="button" className={`${secondaryButton} mt-2`} onClick={() => setDates(fromSuggestion(suggestion))}>Usar sugestão</button>
+          {suggestion && (suggestion.value.valid_from !== (dates.start || null) || suggestion.value.valid_until !== dates.end) && (
+            <button type="button" className={`${secondaryButton} mt-3`} onClick={() => {
+              datesEdited.current = true
+              setDates(fromSuggestion(suggestion))
+            }}>Usar datas sugeridas</button>
+          )}
+          <details className="mt-4 border-t border-ink/10 pt-3">
+            <summary className="min-h-8 cursor-pointer text-sm font-semibold">Detalhes opcionais</summary>
+            <div className="mt-3 grid gap-4">
+              <label className="grid min-w-0 gap-1 text-sm font-semibold">Endereço na URL
+                <input className={inputClass} value={fields.slug} maxLength={140} readOnly={Boolean(record && record.status !== 'draft')}
+                  placeholder="Gerado automaticamente" onChange={e => setFields({ ...fields, slug: e.target.value })} />
+              </label>
+              <label className="grid min-w-0 gap-1 text-sm font-semibold">Descrição
+                <textarea className={inputClass} rows={3} maxLength={2000} value={fields.description} onChange={e => setFields({ ...fields, description: e.target.value })} />
+              </label>
+              {stored.length > 0 && <div><button type="button" className={secondaryButton} disabled={reading} onClick={() => void readStored()}>Reler validade</button></div>}
+              {record?.status === 'published' && !expired && dates.end && (
+                <div><button type="button" className={secondaryButton} onClick={() => endInput.current?.focus()}>Renovar</button></div>
+              )}
             </div>
-          )}
-          {stored.length > 0 && (
-            <button type="button" className={secondaryButton} disabled={reading} onClick={() => {
-              setReadMessage('Preparando a leitura…'); setReading(true)
-              void storedPicks().then(items => readValidity(items, false)).catch(() => {
-                setReadMessage('Não foi possível abrir os originais.'); setReading(false)
-              })
-            }}>Reler validade</button>
-          )}
-          {record?.status === 'published' && !expired && dates.end && (
-            <button type="button" className={`${secondaryButton} ml-2`} onClick={() => endInput.current?.focus()}>Renovar</button>
-          )}
+          </details>
         </fieldset>
 
-        <div className="flex flex-wrap gap-2">
-          <button type="submit" className={primaryButton} disabled={busy || locked}>{busy ? 'Processando…' : record?.status === 'published' ? 'Salvar alterações' : 'Salvar encarte'}</button>
-          {canPublish && <button type="button" className={secondaryButton} disabled={busy} onClick={() => confirm('publish')}>{dates.confidence !== null && dates.confidence >= 0.85 ? 'Publicar com esta validade' : 'Publicar agora'}</button>}
-          {canPublish && <button type="button" className={secondaryButton} disabled={busy} onClick={() => confirm('schedule')}>Agendar</button>}
-          {record && ['published', 'scheduled'].includes(record.status) && !locked && <button type="button" className={secondaryButton} disabled={busy} onClick={() => confirm('unpublish')}>Despublicar</button>}
+        <div className="flex flex-wrap items-start gap-2">
+          {canPublish && record?.status !== 'published' && !pastValidity && (
+            <button type="button" className={primaryButton} disabled={busy || reading} onClick={() => confirm(needsSchedule ? 'schedule' : 'publish')}>
+              {needsSchedule ? 'Agendar' : 'Publicar agora'}
+            </button>
+          )}
+          <button type="submit" className={canPublish && record?.status !== 'published' && !pastValidity ? secondaryButton : primaryButton} disabled={busy || reading || locked}>
+            {busy ? 'Processando…' : record?.status === 'published' ? 'Salvar alterações' : 'Salvar encarte'}
+          </button>
           {record && !locked && (
-            <>
-              <button type="button" className={secondaryButton} disabled={busy} onClick={() => confirm('duplicate')}>Duplicar</button>
-              <button type="button" className={`${secondaryButton} text-red-800`} disabled={busy} onClick={() => confirm('archive')}>Excluir</button>
-            </>
+            <details className="group">
+              <summary className={`${secondaryButton} flex cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden`}>
+                Mais ações <ChevronDown aria-hidden="true" size={15} className="group-open:rotate-180" />
+              </summary>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {canPublish && !needsSchedule && !pastValidity && <button type="button" className={secondaryButton} disabled={busy || reading} onClick={() => confirm('schedule')}>Agendar</button>}
+                {canPublish && record.status === 'published' && !pastValidity && <button type="button" className={secondaryButton} disabled={busy || reading} onClick={() => confirm('publish')}>Publicar agora</button>}
+                {['published', 'scheduled'].includes(record.status) && <button type="button" className={secondaryButton} disabled={busy || reading} onClick={() => confirm('unpublish')}>Despublicar</button>}
+                <button type="button" className={secondaryButton} disabled={busy || reading} onClick={() => confirm('duplicate')}>Duplicar</button>
+                <button type="button" className={`${secondaryButton} text-red-800`} disabled={busy || reading} onClick={() => confirm('archive')}>Excluir</button>
+              </div>
+            </details>
           )}
         </div>
       </form>

@@ -91,7 +91,7 @@ export function ErrorPanel({ text, retry }: { text: string; retry: () => void })
   return (
     <div className="public-message">
       <p role="alert">{text}</p>
-      <button type="button" className="public-button public-button-dark" onClick={retry}>Tentar novamente</button>
+      <button type="button" className="public-button public-button-primary" onClick={retry}>Tentar novamente</button>
     </div>
   )
 }
@@ -141,7 +141,7 @@ export function FlyerGrid({ city, market, page, term, category, params, pathname
         <div className="public-message">
           <FileText aria-hidden="true" size={25} />
           <p className="font-semibold">{filters ? 'Nenhum encarte corresponde à busca.' : 'Nenhum encarte vigente no momento.'}</p>
-          {filters && onClear && <button type="button" className="public-button public-button-dark" onClick={onClear}>Limpar filtros</button>}
+          {filters && onClear && <button type="button" className="public-button public-button-primary" onClick={onClear}>Limpar filtros</button>}
         </div>
       )}
       {query.isSuccess && (previous || query.data.hasMore) && (

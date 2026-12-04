@@ -48,7 +48,7 @@ export function UpdatePrompt() {
   }
 
   return (
-    <aside className="update-prompt fixed right-4 z-10 rounded-panel bg-ink p-4 text-paper shadow-panel">
+    <aside className="update-prompt contrast-surface fixed right-4 z-10 rounded-panel p-4 shadow-panel">
       <p role="status">Nova versão disponível</p>
       <div className="mt-3 flex flex-wrap gap-3">
         <button className="rounded bg-brand px-3 py-2 font-semibold text-ink" onClick={update}>Atualizar</button>

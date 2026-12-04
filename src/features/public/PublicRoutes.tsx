@@ -3,7 +3,6 @@ import { ChevronDown, MapPin } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import logo from '../../../brand/logo.svg'
-import logoLight from '../../../brand/logo-light.svg'
 import { catalogConfigured, loadCities, prerenderedCities } from './catalog-api'
 import { CatalogHome, CatalogUnavailable } from './CatalogHome'
 import { FlyerEntryPage, LegalPage, legalLinks, MarketPage, MissingPage } from './CatalogPages'
@@ -60,7 +59,7 @@ export function PublicRoutes() {
   return (
     <div className="public-route">
       <a href="#conteudo" className="public-skip">Ir para o conteúdo</a>
-      <header className="public-header">
+      <header className="public-header contrast-surface">
         <div className="public-container public-header-inner">
           <Link to="/" aria-label="ENCARTE, início">
             <img src={logo} width={149} height={35} alt="ENCARTE" />
@@ -94,9 +93,9 @@ export function PublicRoutes() {
         </Routes>
 
         <div className="public-container"><AdPlacements position="footer" /></div>
-        <footer className="public-footer">
+        <footer className="contrast-surface">
           <div className="public-container public-footer-inner">
-            <Link to="/" aria-label="ENCARTE, início"><img src={logoLight} width={110} height={26} alt="ENCARTE" /></Link>
+            <Link to="/" aria-label="ENCARTE, início"><img src={logo} width={110} height={26} alt="ENCARTE" /></Link>
             <nav aria-label="Informações do site">
               {legalLinks.map(([path, label]) => <Link key={path} to={path}>{label}</Link>)}
               <AdPreferencesButton />

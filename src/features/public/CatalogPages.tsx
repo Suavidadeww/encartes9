@@ -20,7 +20,7 @@ export function MissingPage({ city, title = 'Página não encontrada', text }: {
     <main id="conteudo" tabIndex={-1} className="public-content">
       <h1 className="public-title">{title}</h1>
       {text && <p className="mt-3 max-w-prose text-muted">{text}</p>}
-      <Link className="public-button public-button-dark mt-5 inline-flex" to={city ? `/${city}` : '/'}>Voltar ao início</Link>
+      <Link className="public-button public-button-primary mt-5 inline-flex" to={city ? `/${city}` : '/'}>Voltar ao início</Link>
     </main>
   )
 }
@@ -126,7 +126,7 @@ export function FlyerEntryPage() {
   if (!item.record && item.market && validSlug(item.market)) return (
     <main id="conteudo" tabIndex={-1} className="public-content">
       <h1 className="public-title">Encarte vencido ou removido</h1>
-      <Link className="public-button public-button-dark mt-5 inline-flex" to={'/' + cidade + '/mercado/' + item.market}>Ver supermercado</Link>
+      <Link className="public-button public-button-primary mt-5 inline-flex" to={'/' + cidade + '/mercado/' + item.market}>Ver supermercado</Link>
     </main>
   )
   if (!item.record) return <MissingPage city={cidade} title={item.gone ? 'Encarte vencido ou removido' : 'Encarte não encontrado'} />
@@ -189,7 +189,7 @@ export function LegalPage({ onClearCity }: { onClearCity: () => void }) {
       {title === 'Cookies' && (
         <>
           <p>A cidade selecionada fica salva neste navegador. Você também pode usar o rodapé para permitir ou recusar anúncios do Google, cliques em patrocinadores e estatísticas de visitas e leituras. A escolha fica salva neste navegador.</p>
-          <button type="button" className="public-button public-button-dark mt-3" onClick={() => { onClearCity(); setCleared(true) }}>Limpar cidade salva</button>
+          <button type="button" className="public-button public-button-primary mt-3" onClick={() => { onClearCity(); setCleared(true) }}>Limpar cidade salva</button>
           <p role="status">{cleared ? 'Preferência apagada.' : ''}</p>
         </>
       )}

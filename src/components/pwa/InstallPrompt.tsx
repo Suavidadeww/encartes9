@@ -75,7 +75,7 @@ export function InstallPrompt() {
       <p>{event ? 'Instale o ENCARTE para abrir os encartes salvos pela tela inicial.' :
         'No Safari, toque em Compartilhar e depois em Adicionar à Tela de Início.'}</p>
       <div className="flex flex-wrap gap-2">
-        {event && <button type="button" className="public-button public-button-dark" onClick={() => void install()}>Instalar</button>}
+        {event && <button type="button" className="public-button public-button-primary" onClick={() => void install()}>Instalar</button>}
         <button type="button" className="public-button" onClick={later}>Agora não</button>
       </div>
     </aside>

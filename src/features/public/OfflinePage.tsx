@@ -22,7 +22,7 @@ export function OfflinePage() {
     <main className="public-content" id="conteudo" tabIndex={-1}>
       <h1 className="public-title">Você está offline</h1>
       <p className="mt-3 max-w-prose">Você pode reabrir encartes salvos que ainda estejam dentro da validade. Reconecte-se para ver as ofertas mais recentes.</p>
-      <Link className="public-button public-button-dark mt-5 inline-flex" to="/">Voltar ao catálogo</Link>
+      <Link className="public-button public-button-primary mt-5 inline-flex" to="/">Voltar ao catálogo</Link>
     </main>
   )
 }

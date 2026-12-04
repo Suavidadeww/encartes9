@@ -142,6 +142,7 @@ test('lets an editor create, edit, disable and archive a supermarket and read sc
   await expect(page.getByRole('link', { name: 'Cidades' })).toHaveCount(0)
   await page.goto('/admin/cidades')
   await expect(page.getByRole('heading', { name: 'Acesso restrito' })).toBeVisible()
+  await page.getByText('Menu', { exact: true }).click()
   await page.getByRole('link', { name: 'Supermercados' }).click()
 
   await page.getByRole('button', { name: 'Novo supermercado' }).click()
