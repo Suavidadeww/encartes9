@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-e2e/
+.env
+.env.*
+!.env.example
+coverage/
+playwright-report/
+test-results/
+supabase/.temp/
+supabase/.branches/
+.wrangler/

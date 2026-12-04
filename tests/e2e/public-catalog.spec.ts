@@ -1,0 +1,347 @@
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import sharp from 'sharp'
+
+const instant = '2026-12-02T15:00:00Z'
+const validity = ['2026-12-03T23:59:59-03:00', '2026-12-10T23:59:59-03:00', '2026-12-08T23:59:59-03:00']
+const usingReferences = Boolean(process.env.ENCARTE_REFERENCE_DIR)
+const names = [
+  'max pr- flv - ponta grossa e castro - pág01.jpg',
+  'MAX-SEMANAL-PONTA-GROSSA-CASTRO-1.jpg',
+  'produtos natalinos  (1).jpeg',
+] as const
+const flyerIds = [1, 2, 3].map(n => `40000000-0000-4000-8000-00000000007${n}`)
+const fileIds = [1, 2, 3].map(n => `50000000-0000-4000-8000-00000000007${n}`)
+const cities = [
+  { id: '10000000-0000-4000-8000-000000000072', name: 'Castro', slug: 'castro', state: 'PR', is_default: false },
+  { id: '10000000-0000-4000-8000-000000000071', name: 'Ponta Grossa', slug: 'ponta-grossa', state: 'PR', is_default: true },
+]
+const categories = [{ slug: 'atacarejos', name: 'Atacarejos' }, { slug: 'mercados', name: 'Mercados' }]
+const titles = ['Feira Gigante', 'Natal Max Semanal', 'Produtos natalinos']
+const slugs = ['feira-gigante', 'natal-max-semanal', 'produtos-natalinos']
+const normalized = (term: string) => term.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+type Asset = { bytes: Buffer; thumbnails: Record<string, Buffer>; width: number; height: number }
+
+let assets: Asset[] = []
+test.beforeAll(async () => {
+  assets = await Promise.all(names.map(async (name, idx) => {
+    const directory = process.env.ENCARTE_REFERENCE_DIR
+    const original = directory ? await readFile(join(directory, name)) : await sharp({
+      create: { width: 620 + idx * 40, height: 970, channels: 3, background: ['#bdd873', '#326353', '#8f303d'][idx] },
+    }).jpeg().toBuffer()
+    const metadata = await sharp(original).metadata()
+    const [small, large] = await Promise.all([480, 960].map(width =>
+      sharp(original).resize({ width, withoutEnlargement: true }).webp().toBuffer()))
+    return { bytes: original, thumbnails: { '480': small, '960': large }, width: metadata.width!, height: metadata.height! }
+  }))
+})
+
+async function mockCatalog(page: Page, mode?: 'images' | 'pdf') {
+  await page.clock.setFixedTime(new Date(instant))
+  await page.context().route('https://encarte-test.supabase.co/**', async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const path = url.pathname.split('/').at(-1)
+    const headers = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'GET, OPTIONS',
+      'access-control-allow-headers': request.headers()['access-control-request-headers'] ?? '*',
+    }
+    if (request.method() === 'OPTIONS') { await route.fulfill({ status: 204, headers }); return }
+    let data: unknown
+    switch (path) {
+      case 'cities': data = cities; break
+      case 'categories': data = categories; break
+      case 'flyer_catalog_page': {
+        const city = url.searchParams.get('target_city')
+        const term = normalized(url.searchParams.get('search_term') ?? '')
+        const selection = url.searchParams.get('target_category')
+        const market = url.searchParams.get('target_market')
+        const hasMatch = normalized('Max Atacadista').includes(term) && (!selection || selection === 'atacarejos') && (!market || market === 'max-atacadista')
+        data = hasMatch && city === 'ponta-grossa' ? assets.map((asset, index) => ({
+          id: flyerIds[index], slug: slugs[index], title: titles[index], valid_until: validity[index], city_slug: city,
+          supermarket_slug: 'max-atacadista', supermarket_name: 'Max Atacadista', category_name: 'Atacarejos',
+          page_count: index === 0 && !usingReferences ? 2 : 1, cover_id: fileIds[index], cover_mime_type: 'image/jpeg',
+          cover_width: asset.width, cover_height: asset.height, thumbnail_480: true, thumbnail_960: true,
+        })) : []
+        break
+      }
+      case 'public_supermarkets_v': data = url.searchParams.get('slug') === 'eq.max-atacadista' ?
+        [{ slug: 'max-atacadista', name: 'Max Atacadista', city_slug: 'ponta-grossa', city_name: 'Ponta Grossa',
+          state: 'PR', address: null, phone: null, whatsapp: null, website_url: null, description: null }] : []; break
+      case 'public_flyers_v': {
+        const index = slugs.indexOf(url.searchParams.get('slug')?.slice(3) ?? '')
+        data = index < 0 ? [] : [{ id: flyerIds[index], slug: slugs[index], title: titles[index], description: null,
+          valid_until: validity[index], city_slug: 'ponta-grossa', supermarket_slug: 'max-atacadista', supermarket_name: 'Max Atacadista' }]
+        break
+      }
+      case 'public_flyer_page_assets_v': {
+        const index = flyerIds.indexOf(url.searchParams.get('flyer_id')?.slice(3) ?? '')
+        if (index < 0) { data = []; break }
+        if (mode === 'pdf') {
+          data = [{ id: fileIds[index], mime_type: 'application/pdf', page_count: 2,
+            width: 240, height: 360, thumbnail_480: false, thumbnail_960: false }]
+          break
+        }
+        data = (mode === 'images' ? [0, 1, 2] : [index]).map(position => ({
+          id: fileIds[position], mime_type: 'image/jpeg', page_count: 1,
+          width: assets[position].width, height: assets[position].height, thumbnail_480: true, thumbnail_960: true,
+        }))
+        break
+      }
+      case 'flyer_gone': data = url.searchParams.get('flyer_slug') === 'antigo'; break
+      case 'public_contact_email': data = 'contato@example.test'; break
+      case 'public-flyer-media': {
+        const index = fileIds.indexOf(url.searchParams.get('file') ?? '')
+        if (index < 0) { await route.fulfill({ status: 404, headers }); return }
+        const variant = url.searchParams.get('variant') ?? ''
+        const asset = assets[index]
+        const body = variant === 'original' ? asset.bytes : asset.thumbnails[variant]
+        if (!body) { await route.fulfill({ status: 404, headers }); return }
+        await route.fulfill({ headers, body, contentType: variant === 'original' ? 'image/jpeg' : 'image/webp' })
+        return
+      }
+      default: await route.abort(); return
+    }
+    await route.fulfill({ json: data, headers })
+  })
+}
+
+test('filters by city, category and name using the address bar', async ({ page }) => {
+  await mockCatalog(page)
+  await page.goto('/?source=pwa&focus=search')
+  const search = page.getByRole('searchbox', { name: 'Qual supermercado você procura?' })
+  await expect(search).toBeFocused()
+  await expect(page.getByRole('combobox', { name: 'Cidade' })).toHaveValue('ponta-grossa')
+  await expect(page.getByRole('article')).toHaveCount(3)
+  if (usingReferences) await expect(page.getByText('Válido até 10/12')).toBeVisible()
+  else await expect(page.getByText('2 páginas')).toBeVisible()
+
+  const matched = page.waitForRequest(r => new URL(r.url()).searchParams.get('search_term') === 'ATACADÍSTA')
+  await search.fill('ATACADÍSTA')
+  await matched
+  await expect(page).toHaveURL(/q=ATACAD%C3%8DSTA/)
+  await expect(page.getByRole('article')).toHaveCount(3)
+  await page.getByRole('link', { name: 'Mercados', exact: true }).click()
+  await expect(page).toHaveURL(/categoria=mercados/)
+  await expect(page.getByText('Nenhum encarte corresponde à busca.')).toBeVisible()
+  await page.getByRole('button', { name: 'Limpar filtros' }).click()
+  await expect(page.getByRole('article')).toHaveCount(3)
+  await expect(search).toBeFocused()
+  await page.getByRole('combobox', { name: 'Cidade' }).selectOption('castro')
+  await expect(page).toHaveURL(/\/castro/)
+  await expect(page).toHaveURL(/source=pwa/)
+  await expect(page.getByText('Nenhum encarte vigente no momento.')).toBeVisible()
+  await page.goto('/')
+  await expect(page.getByRole('combobox', { name: 'Cidade' })).toHaveValue('castro')
+  await page.getByRole('link', { name: 'Cookies' }).click()
+  await page.getByRole('button', { name: 'Limpar cidade salva' }).click()
+  await expect(page.getByRole('status')).toHaveText('Preferência apagada.')
+  await page.goto('/')
+  await expect(page.getByRole('combobox', { name: 'Cidade' })).toHaveValue('ponta-grossa')
+})
+
+test('preserves the entire cover at phone and desktop sizes', async ({ page }, testInfo) => {
+  await mockCatalog(page)
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 880 })
+    await page.goto('/ponta-grossa')
+    await expect(page.getByRole('article')).toHaveCount(3)
+    const covers = page.getByRole('img', { name: /Capa do encarte/ })
+    for (const [index, asset] of assets.entries()) {
+      await covers.nth(index).scrollIntoViewIfNeeded()
+      const picture = await covers.nth(index).evaluate(async element => {
+        const image = element as HTMLImageElement
+        await image.decode()
+        return { naturalRatio: image.naturalWidth / image.naturalHeight, fit: getComputedStyle(image).objectFit,
+          width: image.getAttribute('width'), height: image.getAttribute('height') }
+      })
+      expect(picture.naturalRatio).toBeCloseTo(asset.width / asset.height, 2)
+      expect(picture.fit).toBe('contain')
+      expect(picture.width).toBe(String(asset.width))
+      expect(picture.height).toBe(String(asset.height))
+    }
+    const layout = await page.getByRole('article').first().evaluate(element => ({
+      columns: getComputedStyle(element.parentElement!).gridTemplateColumns.split(' ').length,
+      scrollWidth: document.documentElement.scrollWidth,
+    }))
+    expect(layout.columns).toBe(width < 768 ? 2 : width < 1024 ? 3 : 4)
+    expect(layout.scrollWidth).toBeLessThanOrEqual(width)
+    await page.evaluate(() => window.scrollTo(0, 0))
+    if (width === 390 || width === 1280) {
+      await page.screenshot({ path: testInfo.outputPath(`catalog-${width}.png`), fullPage: true, animations: 'disabled' })
+    }
+  }
+})
+
+test('opens a supermarket, serves the intact original and handles unavailable links', async ({ page }) => {
+  await mockCatalog(page)
+  await page.goto('/ponta-grossa')
+  await page.getByRole('link', { name: 'Max Atacadista', exact: true }).first().click()
+  await expect(page.getByRole('heading', { name: 'Max Atacadista', exact: true })).toBeVisible()
+  await expect(page).toHaveTitle('Max Atacadista — ENCARTE')
+  await expect(page.getByRole('article')).toHaveCount(3)
+  await page.getByRole('link', { name: /Feira Gigante/ }).click()
+  const original = page.getByRole('link', { name: /Abrir imagem original/ })
+  await expect(original).toBeVisible()
+  const hex = await original.evaluate(async link => {
+    const response = await fetch((link as HTMLAnchorElement).href)
+    const hash = await crypto.subtle.digest('SHA-256', await response.arrayBuffer())
+    return [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, '0')).join('')
+  })
+  expect(hex).toBe(createHash('sha256').update(assets[0].bytes).digest('hex'))
+
+  await page.goto('/ponta-grossa/encarte/antigo')
+  await expect(page.getByRole('heading', { name: 'Encarte vencido ou removido' })).toBeVisible()
+  await expect(page.getByRole('link', { name: /Abrir imagem original/ })).toHaveCount(0)
+  await page.goto('/ponta-grossa/mercado/inexistente')
+  await expect(page.getByRole('heading', { name: 'Supermercado não encontrado' })).toBeVisible()
+})
+
+test('offers a keyboard skip link and announces a failed catalog request', async ({ page }) => {
+  await mockCatalog(page)
+  await page.context().route(/https:\/\/encarte-test\.supabase\.co\/rest\/v1\/rpc\/flyer_catalog_page\?/, async route => route.abort())
+  await page.goto('/')
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('link', { name: 'Ir para o conteúdo' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('main')).toBeFocused()
+  await expect(page.getByRole('alert')).toHaveText('Não foi possível carregar os encartes.')
+  await expect(page.getByRole('button', { name: 'Tentar novamente' })).toBeVisible()
+})
+
+const readerPath = '/ponta-grossa/encarte/feira-gigante'
+
+test('reads supplied images progressively and supports keyboard, fit and fullscreen', async ({ page }) => {
+  await mockCatalog(page, 'images')
+  await page.addInitScript(() => { Object.defineProperty(Element.prototype, 'requestFullscreen', { value: undefined }) })
+  let release: () => void = () => undefined
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.context().route(/public-flyer-media\?.*variant=original/, async route => {
+    await pending
+    await route.fallback()
+  })
+  try {
+    await page.goto(readerPath)
+    await expect(page.getByText('Página 1 de 3', { exact: true })).toBeVisible()
+    await expect(page.getByRole('progressbar')).toBeVisible()
+    await expect.poll(() => page.locator('.flyer-placeholder').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+  } finally { release() }
+  await expect(page.getByRole('img', { name: 'Página 1 de 3' })).toBeVisible()
+  await expect(page.getByRole('progressbar')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Anterior' })).toBeDisabled()
+  await page.getByRole('button', { name: 'Próxima' }).click()
+  await expect(page.getByRole('img', { name: 'Página 2 de 3' })).toBeVisible()
+  await page.keyboard.press('ArrowRight')
+  await expect(page.getByRole('img', { name: 'Página 3 de 3' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Próxima' })).toBeDisabled()
+  await page.keyboard.press('ArrowLeft')
+  await expect(page.getByRole('img', { name: 'Página 2 de 3' })).toBeVisible()
+  const paper = page.locator('.flyer-paper')
+  const before = await paper.evaluate(element => element.clientWidth)
+  await page.keyboard.press('+')
+  await expect.poll(() => paper.evaluate(element => element.clientWidth)).toBeGreaterThan(before)
+  await page.keyboard.press('-')
+  await expect.poll(() => paper.evaluate(element => element.clientWidth)).toBe(before)
+  const fit = page.getByRole('button', { name: 'Ajustar à altura' })
+  await fit.click()
+  await expect(fit).toHaveAttribute('aria-pressed', 'true')
+  const viewport = page.getByRole('region', { name: 'Área de leitura' })
+  expect(await paper.evaluate(element => element.clientHeight)).toBeLessThan(await viewport.evaluate(element => element.clientHeight))
+  await page.getByRole('button', { name: 'Tela cheia', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Sair da tela cheia' })).toHaveAttribute('aria-pressed', 'true')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: 'Tela cheia', exact: true })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('heading', { name: 'Max Atacadista', exact: true })).toBeVisible()
+})
+
+test.describe('touch reader', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+
+  test('pinches to zoom and drags the enlarged image', async ({ page, context, browserName }) => {
+    test.skip(browserName !== 'chromium', 'Uses Chromium touch input')
+    await mockCatalog(page, 'images')
+    await page.goto(readerPath)
+    await expect(page.getByRole('img', { name: 'Página 1 de 3' })).toBeVisible()
+    const viewport = page.getByRole('region', { name: 'Área de leitura' })
+    await viewport.scrollIntoViewIfNeeded()
+    const bounds = (await viewport.boundingBox())!
+    const y = Math.round(bounds.y + 120)
+    const x = Math.round(bounds.x + bounds.width / 2)
+    const paper = page.locator('.flyer-paper')
+    const before = await paper.evaluate(element => element.clientWidth)
+    const session = await context.newCDPSession(page)
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x - 25, y, id: 1 }, { x: x + 25, y, id: 2 }] })
+    await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - 75, y, id: 1 }, { x: x + 75, y, id: 2 }] })
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await expect.poll(() => paper.evaluate(element => element.clientWidth)).toBeGreaterThan(before * 1.5)
+    await viewport.evaluate(element => element.scrollTo(0, 0))
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] })
+    await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - 65, y: y - 65, id: 1 }] })
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await expect.poll(() => viewport.evaluate(element => element.scrollLeft)).toBeGreaterThan(20)
+    await expect.poll(() => viewport.evaluate(element => element.scrollTop)).toBeGreaterThan(20)
+    await session.detach()
+  })
+})
+
+function readerPdf() {
+  const page = (content: number) => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 360] /Resources << >> /Contents ' + content + ' 0 R >>'
+  const stream = (color: string) => {
+    const body = color + ' rg 0 0 240 360 re f\n'
+    return '<< /Length ' + body.length + ' >>\nstream\n' + body + 'endstream'
+  }
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>',
+    page(4), stream('1 0 0'), page(6), stream('0 0 1')]
+  let body = '%PDF-1.4\n'
+  const offsets = objects.map((object, index) => {
+    const offset = body.length
+    body += (index + 1) + ' 0 obj\n' + object + '\nendobj\n'
+    return String(offset).padStart(10, '0') + ' 00000 n \n'
+  })
+  const xref = body.length
+  return Buffer.from(body + 'xref\n0 7\n0000000000 65535 f \n' + offsets.join('') +
+    'trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n')
+}
+
+test('retries a PDF and draws only the active page using the local worker', async ({ page }) => {
+  await mockCatalog(page, 'pdf')
+  let requests = 0
+  await page.context().route(/public-flyer-media\?.*variant=original/, async route => {
+    requests++
+    await route.fulfill({ status: requests === 1 ? 503 : 200, contentType: 'application/pdf',
+      headers: { 'access-control-allow-origin': '*' }, body: readerPdf() })
+  })
+  const worker = page.waitForEvent('worker', { predicate: item => item.url().includes('/assets/pdf.worker.min-') })
+  await page.goto(readerPath)
+  expect(new URL((await worker).url()).host).toBe(new URL(page.url()).host)
+  await expect(page.getByRole('alert')).toHaveText('Não foi possível carregar esta página do encarte.')
+  await page.getByRole('button', { name: 'Tentar novamente' }).click()
+  const paper = page.locator('.flyer-paper')
+  const canvas = paper.locator('canvas')
+  const pixel = () => canvas.evaluate((element: HTMLCanvasElement) => [...element.getContext('2d')!.getImageData(20, 20, 1, 1).data])
+  await expect(canvas).toBeVisible()
+  expect(await pixel()).toEqual([255, 0, 0, 255])
+  await page.getByRole('button', { name: 'Próxima' }).click()
+  await expect(page.getByRole('img', { name: 'Página 2 de 2' })).toBeVisible()
+  await expect(canvas).toHaveCount(1)
+  expect(await pixel()).toEqual([0, 0, 255, 255])
+  expect(requests).toBe(2)
+})
+
+
+test('enters and leaves native fullscreen', async ({ page }) => {
+  await mockCatalog(page, 'images')
+  await page.goto(readerPath)
+  const fullscreen = page.getByRole('button', { name: 'Tela cheia', exact: true })
+  await fullscreen.click()
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.classList.contains('flyer-reader'))).toBe(true)
+  await page.getByRole('button', { name: 'Sair da tela cheia' }).click()
+  await expect(fullscreen).toBeFocused()
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull()
+})
+

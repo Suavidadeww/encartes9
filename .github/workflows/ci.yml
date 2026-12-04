@@ -1,0 +1,44 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run test:e2e
+  edge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - run: npx --yes deno@2.9.6 check --no-lock --node-modules-dir=none supabase/functions/*/index.ts
+      - run: npx --yes deno@2.9.6 test --no-lock --node-modules-dir=none supabase/functions/_shared/validity-chain.test.ts supabase/functions/public-flyer-media/serve.test.ts supabase/functions/public-ad/serve.test.ts supabase/functions/public-stat/serve.test.ts
+  database:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npx --yes supabase@3.5.0 start
+      - run: npx --yes supabase@3.5.0 test db
+      - run: npx --yes supabase@3.5.0 status -o json | node scripts/test-local-signup.ts

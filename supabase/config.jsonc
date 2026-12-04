@@ -1,0 +1,44 @@
+{
+  "$schema": "https://supabase.com/schemas/config/v1.json",
+  "project_id": "encartes9",
+  "api": {
+    "enabled": true,
+    "port": 54321,
+    "schemas": ["public"],
+    "extra_search_path": ["public", "extensions"],
+    "auto_expose_new_tables": false
+  },
+  "db": {
+    "port": 54322,
+    "shadow_port": 54320,
+    "major_version": 17,
+    "seed": { "enabled": true, "sql_paths": ["./seed.sql"] }
+  },
+  "studio": { "enabled": true, "port": 54323 },
+  "storage": { "enabled": true, "file_size_limit": "50MiB" },
+  "functions": {
+    "flyer-upload": { "verify_jwt": false },
+    "extract-validity": { "verify_jwt": false },
+    "ai-settings": { "verify_jwt": false },
+    "purge-expired-flyers": { "verify_jwt": false },
+    "public-flyer-media": { "verify_jwt": false },
+    "public-ad": { "verify_jwt": false },
+    "ad-campaign-save": { "verify_jwt": false },
+    "finance-record": { "verify_jwt": false },
+    "public-stat": { "verify_jwt": false }
+  },
+  "auth": {
+    "enabled": true,
+    "site_url": "http://localhost:5173",
+    "additional_redirect_urls": ["http://127.0.0.1:5173"],
+    "enable_signup": false,
+    "enable_anonymous_sign_ins": false,
+    "minimum_password_length": 12,
+    "email": {
+      "enabled": true,
+      "enable_confirmations": true,
+      "secure_password_change": true,
+      "double_confirm_changes": true
+    }
+  }
+}
