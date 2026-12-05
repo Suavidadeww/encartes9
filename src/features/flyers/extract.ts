@@ -67,7 +67,7 @@ export async function extractFlyer(client: AdminSupabase, files: PickedFile[], m
   const stopLocal = new AbortController()
   const localSignal = AbortSignal.any([signal, stopLocal.signal])
   async function fromVision() {
-    const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(6500)])
+    const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(11000)])
     try {
       const cover = await renderFlyerPage(first.blob, first.mime, 1, 1400)
       if (!cover || requestSignal.aborted) return undefined
