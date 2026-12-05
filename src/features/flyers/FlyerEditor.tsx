@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowLeft, ChevronDown, Upload } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -12,9 +12,9 @@ import {
   flyerError, loadFiles, orderFiles, reloadFlyer, saveFlyer,
 } from './flyer-data'
 import type {
-  Dates, Fields, Flyer, FlyerFile, FlyerLimits, FlyerOperation, loadMarketOptions, Suggestion,
+  Dates, Fields, Flyer, FlyerFile, FlyerLimits, FlyerOperation, loadMarketOptions,
 } from './flyer-data'
-import { extractFlyer, titleFromFilename } from './extract'
+import { titleFromFilename } from './filename'
 import { readOriginal, selectFiles } from './media'
 import type { PickedFile } from './media'
 import { regenerateThumbs, uploadFlyer } from './upload'
@@ -22,18 +22,13 @@ import { FlyerFiles, FlyerPreview } from './FlyerFiles'
 
 type Choices = CatalogOptions & { markets: Awaited<ReturnType<typeof loadMarketOptions>> }
 const emptyDates: Dates = { start: '', end: '', source: 'manual', confidence: null, evidence: null }
-function findMarket(choices: Choices, filename: string, text: string, brand?: string, cityName?: string) {
-  const words = `-${toSlug(`${filename} ${text}`)}-`
-  const brandSlug = toSlug(brand ?? '')
+function findMarket(choices: Choices, filename: string) {
+  const words = `-${toSlug(filename)}-`
   const active = choices.markets.filter(market => market.active && !market.deleted_at)
-  const matches = active.filter(market => {
-    const name = toSlug(market.name)
-    return words.includes(`-${name}-`) || (brandSlug && name === brandSlug) ||
-      (brandSlug.length >= 3 && !['super', 'mercado', 'supermercado', 'atacadista'].includes(brandSlug) && name.startsWith(`${brandSlug}-`))
-  })
+  const matches = active.filter(market => words.includes(`-${toSlug(market.name)}-`))
   const byCity = matches.filter(market => {
     const city = choices.cities.find(item => item.id === market.city_id)
-    return city && (toSlug(city.name) === toSlug(cityName ?? '') || words.includes(`-${toSlug(city.name)}-`))
+    return city && words.includes(`-${toSlug(city.name)}-`)
   })
   return (byCity.length === 1 ? byCity[0] : matches.length === 1 ? matches[0] : active.length === 1 ? active[0] : undefined)?.id ?? ''
 }
@@ -60,12 +55,6 @@ function initialDates(flyer: Flyer | null): Dates {
     evidence: flyer.validity_evidence,
   } : emptyDates
 }
-function fromSuggestion(value: Suggestion): Dates {
-  return {
-    start: value.value.valid_from ?? '', end: value.value.valid_until ?? '',
-    source: value.source, confidence: value.value.confidence, evidence: value.value.evidence,
-  }
-}
 function reordered<T>(files: T[], from: number, to: number) {
   const next = [...files]
   const [item] = next.splice(from, 1)
@@ -91,20 +80,14 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
   const [dates, setDates] = useState(() => initialDates(initial))
   const [picked, setPicked] = useState<PickedFile[]>([])
   const [preview, setPreview] = useState<PickedFile | FlyerFile>()
-  const [suggestion, setSuggestion] = useState<Suggestion>()
   const [confirmation, setConfirmation] = useState<Confirmation>()
-  const [reading, setReading] = useState(false)
-  const [readMessage, setReadMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
-  const datesEdited = useRef(Boolean(initial?.valid_from || initial?.valid_until))
   const titleEdited = useRef(Boolean(initial))
   const marketEdited = useRef(Boolean(initial))
-  const analysis = useRef<AbortController>()
   const endInput = useRef<HTMLInputElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
-  useEffect(() => () => analysis.current?.abort(), [])
 
   const files = useQuery({
     queryKey: ['flyer-files', record?.id, record?.updated_at],
@@ -115,6 +98,7 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
   })
   const stored = files.data ?? []
   const [openedAt] = useState(Date.now)
+  const [urlSuffix] = useState(() => crypto.randomUUID().replaceAll('-', '').slice(0, 16))
   const expired = Boolean(record?.valid_until && Date.parse(record.valid_until) < openedAt)
   const locked = Boolean(record?.purge_token)
   const canPublish = Boolean(record && stored.length && !picked.length && !locked)
@@ -124,50 +108,22 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
   const missingMarket = !choices.markets.some(item => item.active && !item.deleted_at)
   const quickPublish = Boolean(picked.length && record?.status !== 'published' && !pastValidity)
 
-  async function readDocument(source: PickedFile[], fill: boolean) {
-    if (!source.length) return
-    analysis.current?.abort()
-    const job = new AbortController()
-    analysis.current = job
-    setReading(true)
-    setReadMessage('Lendo título e validade…')
-    setSuggestion(undefined)
-    try {
-      const result = await extractFlyer(client, source, limits.max_validity_days, job.signal)
-      if (job.signal.aborted) return
-      if (fill) {
-        const detectedMarket = findMarket(choices, source[0].name, result.text, result.market, result.city)
-        const title = result.title || titleFromFilename(source[0].name) || 'Encarte de ofertas'
-        const retainTitle = titleEdited.current
-        const retainMarket = marketEdited.current
-        setFields(previous => ({
-          ...previous,
-          title: retainTitle ? previous.title : title,
-          market: retainMarket ? previous.market : detectedMarket,
-          category: record ? previous.category : defaultCategory(choices, retainMarket ? previous.market : detectedMarket),
-        }))
-      }
-      setSuggestion(result.validity)
-      if (fill && result.validity && !datesEdited.current) setDates(fromSuggestion(result.validity))
-      setReadMessage(result.validity ? 'Leitura concluída. Confira os dados antes de publicar.' : 'Não encontrei a validade impressa. Preencha as datas abaixo.')
-    } catch {
-      if (!job.signal.aborted) setReadMessage('Não foi possível ler o arquivo. Preencha os dados abaixo.')
-    } finally {
-      if (!job.signal.aborted) setReading(false)
-    }
-  }
-
   function selectDocuments(next: PickedFile[]) {
     setPicked(next)
-    if (!record) {
-      if (!titleEdited.current) setFields(previous => ({ ...previous, title: next.length ? titleFromFilename(next[0].name) || 'Encarte de ofertas' : '' }))
-      if (!datesEdited.current) setDates(emptyDates)
-    }
-    if (next.length) { void readDocument(next, !record || record.status === 'draft'); return }
-    analysis.current?.abort()
-    setReading(false)
-    setSuggestion(undefined)
-    setReadMessage('')
+    if (record || !next.length) return
+    const filename = next[0].name
+    const detectedMarket = findMarket(choices, filename)
+    const keepTitle = titleEdited.current
+    const keepMarket = marketEdited.current
+    setFields(previous => {
+      const market = keepMarket ? previous.market : detectedMarket
+      return {
+        ...previous,
+        title: keepTitle ? previous.title : titleFromFilename(filename) || 'Encarte de ofertas',
+        market,
+        category: defaultCategory(choices, market),
+      }
+    })
   }
 
   async function chooseFiles(selected: File[]) {
@@ -181,12 +137,14 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
 
   async function run(operation: FlyerOperation, event?: FormEvent) {
     event?.preventDefault()
-    if (busy || reading) return
+    if (busy) return
     const sending = picked
     const releasing = operation === 'publish' || operation === 'schedule'
     const sendAndRelease = releasing && sending.length > 0
-    const slugPart = toSlug(fields.title).slice(0, 129).replace(/-$/, '') || 'encarte'
-    const payload = { ...fields, title: fields.title.trim() || 'Encarte de ofertas', slug: fields.slug.trim() || (dates.end ? `${slugPart}-${dates.end}` : slugPart) }
+    const title = fields.title.trim() || 'Encarte de ofertas'
+    const slugPart = toSlug(title).slice(0, 110).replace(/-$/, '') || 'encarte'
+    const automaticSlug = [slugPart, dates.end, urlSuffix].filter(Boolean).join('-')
+    const payload = { ...fields, title, slug: fields.slug.trim() || record?.slug || automaticSlug }
     if (releasing && (!dates.end || operation === 'schedule' && !dates.start)) {
       setError('Preencha as datas de validade antes de continuar.')
       return
@@ -220,7 +178,6 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
       } else if (!releasing) setMessage(operation === 'unpublish' ? 'Encarte despublicado.' : 'Encarte salvo.')
       if (releasing) {
         void cache.invalidateQueries({ queryKey: ['public-catalog', choices.cities.find(item => item.id === updated.city_id)?.slug] })
-        setReadMessage('')
         setDates(initialDates(updated))
         setMessage(operation === 'publish' ? 'Encarte publicado.' : 'Encarte agendado.')
       }
@@ -244,14 +201,6 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
       blob: await readOriginal(client, file.storage_path), pages: file.page_count,
     })
     return originals
-  }
-
-  async function readStored() {
-    setBusy(true)
-    setReadMessage('Preparando a leitura…')
-    try { await readDocument(await storedPicks(), false) }
-    catch { setReadMessage('Não foi possível abrir os originais.') }
-    finally { setBusy(false) }
   }
 
   async function more(action: 'reorder' | 'regenerate' | 'duplicate', from?: number, to?: number, file?: FlyerFile) {
@@ -286,7 +235,6 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
   }
 
   function editDates(key: 'start' | 'end', value: string) {
-    datesEdited.current = true
     setDates(previous => ({ ...previous, [key]: value, source: 'manual', confidence: null, evidence: null }))
   }
 
@@ -337,7 +285,6 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
 
         <fieldset disabled={busy || locked} className="min-w-0 rounded-panel border border-ink/15 p-4 sm:p-5">
           <legend className="px-2 text-lg font-bold">Confira os dados</legend>
-          {readMessage && <p role="status" className="mb-4 rounded-lg bg-ice p-3 text-sm">{readMessage}</p>}
           {!record && missingMarket && (
             <div className="mb-4 space-y-2 rounded-lg bg-ice p-3 text-sm">
               <p>Cadastre um supermercado para salvar o encarte. Você pode manter o arquivo nesta aba.</p>
@@ -370,15 +317,6 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
             </label>
           </div>
           {(expired || pastValidity) && <p className="mt-3 text-sm text-amber-900">O encarte está vencido.</p>}
-          {dates.confidence !== null && (
-            <p className="mt-3 break-words text-sm text-muted">{dates.source === 'ai' ? 'IA' : 'OCR local'} · {Math.round(dates.confidence * 100)}%{dates.evidence ? ` · ${dates.evidence}` : ''}</p>
-          )}
-          {suggestion && (suggestion.value.valid_from !== (dates.start || null) || suggestion.value.valid_until !== dates.end) && (
-            <button type="button" className={`${secondaryButton} mt-3`} onClick={() => {
-              datesEdited.current = true
-              setDates(fromSuggestion(suggestion))
-            }}>Usar datas sugeridas</button>
-          )}
           <details className="mt-4 border-t border-ink/10 pt-3">
             <summary className="min-h-8 cursor-pointer text-sm font-semibold">Detalhes opcionais</summary>
             <div className="mt-3 grid gap-4">
@@ -395,7 +333,6 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
               <label className="grid min-w-0 gap-1 text-sm font-semibold">Descrição
                 <textarea className={inputClass} rows={3} maxLength={2000} value={fields.description} onChange={e => setFields({ ...fields, description: e.target.value })} />
               </label>
-              {stored.length > 0 && <div><button type="button" className={secondaryButton} disabled={reading} onClick={() => void readStored()}>Reler validade</button></div>}
               {record?.status === 'published' && !expired && dates.end && (
                 <div><button type="button" className={secondaryButton} onClick={() => endInput.current?.focus()}>Renovar</button></div>
               )}
@@ -404,14 +341,14 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
         </fieldset>
 
         <div className="flex flex-wrap items-start gap-2">
-          {quickPublish && <button type="button" className={primaryButton} disabled={busy || reading || locked}
+          {quickPublish && <button type="button" className={primaryButton} disabled={busy || locked}
             onClick={() => confirm(needsSchedule ? 'schedule' : 'publish')}>{needsSchedule ? 'Enviar e agendar' : 'Enviar, publicar e ver supermercado'}</button>}
           {canPublish && record?.status !== 'published' && !pastValidity && (
-            <button type="button" className={primaryButton} disabled={busy || reading} onClick={() => confirm(needsSchedule ? 'schedule' : 'publish')}>
+            <button type="button" className={primaryButton} disabled={busy} onClick={() => confirm(needsSchedule ? 'schedule' : 'publish')}>
               {needsSchedule ? 'Agendar' : 'Publicar agora'}
             </button>
           )}
-          <button type="submit" className={quickPublish || (canPublish && record?.status !== 'published' && !pastValidity) ? secondaryButton : primaryButton} disabled={busy || reading || locked}>
+          <button type="submit" className={quickPublish || (canPublish && record?.status !== 'published' && !pastValidity) ? secondaryButton : primaryButton} disabled={busy || locked}>
             {busy ? 'Processando…' : record?.status === 'published' ? 'Salvar alterações' : 'Salvar encarte'}
           </button>
           {record && !locked && (
@@ -420,11 +357,11 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
                 Mais ações <ChevronDown aria-hidden="true" size={15} className="group-open:rotate-180" />
               </summary>
               <div className="mt-2 flex flex-wrap gap-2">
-                {canPublish && !needsSchedule && !pastValidity && <button type="button" className={secondaryButton} disabled={busy || reading} onClick={() => confirm('schedule')}>Agendar</button>}
-                {canPublish && record.status === 'published' && !pastValidity && <button type="button" className={secondaryButton} disabled={busy || reading} onClick={() => confirm('publish')}>Publicar agora</button>}
-                {['published', 'scheduled'].includes(record.status) && <button type="button" className={secondaryButton} disabled={busy || reading} onClick={() => confirm('unpublish')}>Despublicar</button>}
-                <button type="button" className={secondaryButton} disabled={busy || reading} onClick={() => confirm('duplicate')}>Duplicar</button>
-                <button type="button" className={`${secondaryButton} text-red-800`} disabled={busy || reading} onClick={() => confirm('archive')}>Excluir</button>
+                {canPublish && !needsSchedule && !pastValidity && <button type="button" className={secondaryButton} disabled={busy} onClick={() => confirm('schedule')}>Agendar</button>}
+                {canPublish && record.status === 'published' && !pastValidity && <button type="button" className={secondaryButton} disabled={busy} onClick={() => confirm('publish')}>Publicar agora</button>}
+                {['published', 'scheduled'].includes(record.status) && <button type="button" className={secondaryButton} disabled={busy} onClick={() => confirm('unpublish')}>Despublicar</button>}
+                <button type="button" className={secondaryButton} disabled={busy} onClick={() => confirm('duplicate')}>Duplicar</button>
+                <button type="button" className={`${secondaryButton} text-red-800`} disabled={busy} onClick={() => confirm('archive')}>Excluir</button>
               </div>
             </details>
           )}

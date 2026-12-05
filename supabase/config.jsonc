@@ -18,8 +18,6 @@
   "storage": { "enabled": true, "file_size_limit": "50MiB" },
   "functions": {
     "flyer-upload": { "verify_jwt": false },
-    "extract-validity": { "verify_jwt": false },
-    "ai-settings": { "verify_jwt": false },
     "purge-expired-flyers": { "verify_jwt": false },
     "public-flyer-media": { "verify_jwt": false },
     "public-ad": { "verify_jwt": false },

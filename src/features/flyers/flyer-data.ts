@@ -2,7 +2,6 @@ import { FunctionsHttpError } from '@supabase/supabase-js'
 import { z } from 'zod'
 import type { AdminSupabase } from '../../lib/admin-supabase'
 import { flyerMimeTypes } from '../../../supabase/functions/_shared/file-signature'
-import type { Validity } from '../../../supabase/functions/_shared/validity'
 
 export const flyerSchema = z.object({
   id: z.uuid(), city_id: z.uuid(), supermarket_id: z.uuid(), category_id: z.uuid(),
@@ -37,7 +36,6 @@ export type Dates = {
 }
 export type Fields = { title: string; slug: string; market: string; category: string; description: string }
 export type FlyerOperation = 'save' | 'publish' | 'schedule' | 'unpublish' | 'archive'
-export type Suggestion = { source: 'ai' | 'ocr'; value: Validity }
 
 const errors: Record<string, string> = {
   invalid_flyer_fields: 'Preencha o título e use um endereço válido.',
@@ -55,7 +53,7 @@ export function flyerError(error: unknown) {
   if (error instanceof Error) return error.message
   if (error && typeof error === 'object') {
     if ('message' in error && typeof error.message === 'string' && errors[error.message]) return errors[error.message]
-    if ('code' in error && error.code === '23505') return 'Esse endereço já foi usado nesta cidade.'
+    if ('code' in error && error.code === '23505') return 'Este endereço já está em uso. Apague o endereço em Detalhes opcionais para gerar outro.'
   }
   return 'Não foi possível concluir a operação.'
 }

@@ -18,17 +18,6 @@ async function openPdf(original: Blob) {
   }
 }
 
-export async function readFlyerPdfText(original: Blob, pages: number[]) {
-  const { document, loading } = await openPdf(original)
-  try {
-    return await Promise.all(pages.map(async page => {
-      const entry = await document.getPage(page)
-      const { items } = await entry.getTextContent()
-      return items.map(item => 'str' in item ? item.str + (item.hasEOL ? '\n' : ' ') : '').join('')
-    }))
-  } finally { await loading.destroy() }
-}
-
 export async function selectFiles(files: File[], limits: FlyerLimits): Promise<PickedFile[]> {
   if (!files.length || files.length > limits.max_pages) throw new Error(`Selecione até ${limits.max_pages} páginas.`)
   const picks: PickedFile[] = []
@@ -91,15 +80,6 @@ export async function renderFlyerPage(original: Blob, mime: FlyerMime, page: num
     context.drawImage(image, 0, 0, canvas.width, canvas.height)
     return canvas
   } finally { image.close() }
-}
-
-export function imagePayload(blob: Blob) {
-  return new Promise<{ mime: string; data: string }>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onerror = reject
-    reader.onload = () => resolve({ mime: blob.type, data: String(reader.result).split(',')[1] ?? '' })
-    reader.readAsDataURL(blob)
-  })
 }
 
 export async function readOriginal(client: AdminSupabase, path: string) {

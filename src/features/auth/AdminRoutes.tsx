@@ -15,7 +15,6 @@ import { CatalogPage } from '../catalog/CatalogPage'
 import { FlyersPage } from '../flyers/FlyersPage'
 import { DashboardPage } from '../statistics/DashboardPage'
 import { StatisticsPage } from '../statistics/StatisticsPage'
-import { AiSettingsPage } from '../flyers/AiSettingsPage'
 
 function AdminPage({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -80,7 +79,6 @@ function AdminNavigation({ client, owner }: { client: AdminSupabase; owner: bool
     label: 'Acompanhamento',
     links: [
       { path: '/admin/estatisticas', label: 'Estatísticas' },
-      { path: '/admin/configuracoes/ia', label: 'Inteligência artificial' },
     ],
   }] : [])]
   const navClass = ({ isActive }: { isActive: boolean }) =>
@@ -178,9 +176,6 @@ function VerifiedAdmin({ client, session, revision }: { client: AdminSupabase; s
             : <AdminPage title="Acesso restrito"><p>As assinaturas são gerenciadas pelo proprietário.</p></AdminPage>} />
           <Route path="financeiro" element={owner ? <FinancePage client={client} scope={catalogScope} />
             : <AdminPage title="Acesso restrito"><p>O financeiro é exclusivo do proprietário.</p></AdminPage>} />
-          <Route path="configuracoes/ia" element={owner
-            ? <AiSettingsPage client={client} scope={catalogScope} />
-            : <AdminPage title="Acesso restrito"><p>As configurações são exclusivas do proprietário.</p></AdminPage>} />
           <Route path="*" element={<AdminPage title="Página administrativa não encontrada"><p>Escolha uma seção no menu.</p></AdminPage>} />
         </Routes>
       </div>

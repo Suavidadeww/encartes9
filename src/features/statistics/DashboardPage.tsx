@@ -4,7 +4,6 @@ import { Link } from 'react-router-dom'
 import type { AdminSupabase } from '../../lib/admin-supabase'
 import { primaryButton, secondaryButton } from '../catalog/CatalogDialog'
 import { dateText, money, timestampLabel } from '../commercial/commercial-data'
-import { FlyerAlerts } from '../flyers/FlyerAlerts'
 import { loadDashboard } from './statistics-data'
 import type { Due } from './statistics-data'
 
@@ -63,7 +62,6 @@ export function DashboardPage({ client, scope, owner }: AdminStatsProps & { owne
           <Upload aria-hidden="true" size={17} /> Adicionar encarte
         </Link>
       </header>
-      <FlyerAlerts client={client} scope={scope} aiOnly />
       {query.isPending && <p role="status">Carregando indicadores…</p>}
       {query.isError && <p role="alert">Não foi possível atualizar o painel. <button type="button" className={secondaryButton} onClick={() => void query.refetch()}>Tentar novamente</button></p>}
       {result && (

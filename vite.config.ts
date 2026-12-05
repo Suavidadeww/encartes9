@@ -4,7 +4,6 @@ import { VitePWA } from 'vite-plugin-pwa'
 import { prerender } from './scripts/prerender.ts'
 import { adsTxt } from './scripts/ads-txt.ts'
 import { pdfAssets } from './scripts/pdf-assets.ts'
-import { ocrAssets } from './scripts/ocr-assets.ts'
 import { validateSupabaseEnv } from './scripts/supabase-env.ts'
 
 export default defineConfig(({ mode }) => {
@@ -21,7 +20,6 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       adsTxt(supabaseEnv),
-      ocrAssets(),
       pdfAssets(),
       prerender({ ...supabaseEnv, VITE_SITE_URL: loadEnv(mode, process.cwd(), 'VITE_SITE_').VITE_SITE_URL || process.env.CF_PAGES_URL }),
       VitePWA({

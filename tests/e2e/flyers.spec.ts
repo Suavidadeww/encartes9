@@ -12,9 +12,8 @@ const fileId = '50000000-0000-4000-8000-000000000051'
 const batchId = '60000000-0000-4000-8000-000000000051'
 const start = saoPauloDay()
 const until = addDays(start, 5)
-const formatted = (day: string) => day.split('-').reverse().join('/')
 
-async function openFlyers(page: Page, original?: Buffer, suggestedTitle?: string) {
+async function openFlyers(page: Page, original?: Buffer, multipleMarkets = false) {
   let record: Record<string, unknown> | null = null
   let completed = false
   let receivedOriginal = false
@@ -44,7 +43,7 @@ async function openFlyers(page: Page, original?: Buffer, suggestedTitle?: string
           expect(request.method()).toBe('GET')
           return [{ id: categoryId, name: 'Mercados', active: true, deleted_at: null }]
         case 'supermarkets': return [{ id: marketId, city_id: cityId, category_id: categoryId, name: 'Mercado teste', slug: 'mercado-teste', active: true, deleted_at: null },
-          ...(suggestedTitle ? [{ id: '30000000-0000-4000-8000-000000000052', city_id: cityId, category_id: categoryId,
+          ...(multipleMarkets ? [{ id: '30000000-0000-4000-8000-000000000052', city_id: cityId, category_id: categoryId,
             name: 'Outro mercado', slug: 'outro-mercado', active: true, deleted_at: null }] : [])]
         case 'admin_dashboard': return { visitors: 0, visits: 0, views: 0, published: 0, scheduled: 0, expiring: 0, removed: 0, failed: 0, markets: 1, flyer_due: [] }
         case 'flyers':
@@ -76,7 +75,6 @@ async function openFlyers(page: Page, original?: Buffer, suggestedTitle?: string
           completed = true
           return { thumbnailFailures: 0 }
         }
-        case 'extract-validity': return { title: suggestedTitle, market: suggestedTitle ? 'Mercado teste' : undefined, validity: null }
         default: return null
       }
     })()
@@ -88,39 +86,57 @@ async function openFlyers(page: Page, original?: Buffer, suggestedTitle?: string
   return () => receivedOriginal
 }
 
-test('preserves uploaded bytes, falls back to local OCR and publishes confirmed validity', async ({ page }) => {
+test('preserves uploaded bytes and publishes with dates entered by hand', async ({ page }) => {
   test.setTimeout(60000)
-  const original = await sharp(Buffer.from(`<svg width="1100" height="400" xmlns="http://www.w3.org/2000/svg"><rect width="1100" height="400" fill="white"/><text x="35" y="86" font-family="Arial" font-size="58" fill="black" font-weight="bold">FEIRA DE DEZEMBRO</text><text x="35" y="285" font-family="Arial" font-size="45" fill="black" font-weight="bold">VALIDO DE ${formatted(start)} A ${formatted(until)}</text></svg>`)).png().toBuffer()
+  const original = await sharp({ create: { width: 1100, height: 400, channels: 3, background: '#356653' } }).png().toBuffer()
+  const analysisRequests: string[] = []
+  page.on('request', request => {
+    if (/extract-validity|ai-settings|tesseract|\/ocr\//.test(request.url())) analysisRequests.push(request.url())
+  })
   const uploaded = await openFlyers(page, original)
   await page.locator('input[type=file]').setInputFiles({ name: 'encarte.png', mimeType: 'image/png', buffer: original })
   await expect(page.getByText('encarte.png')).toBeVisible()
   await page.getByText('Detalhes opcionais').click()
-  await expect(page.getByRole('textbox', { name: 'Título' })).toHaveValue('FEIRA DE DEZEMBRO', { timeout: 20000 })
-  await expect(page.getByLabel('Disponível a partir de')).toHaveValue(start)
-  await expect(page.getByLabel('Disponível até')).toHaveValue(until)
+  await expect(page.getByRole('textbox', { name: 'Título' })).toHaveValue('Encarte de ofertas')
+  await page.getByLabel('Disponível a partir de').fill(start)
+  await page.getByLabel('Disponível até').fill(until)
   await expect(page.getByRole('combobox', { name: 'Supermercado' })).toHaveValue(marketId)
   await expect(page.getByRole('combobox', { name: 'Categoria' })).toHaveCount(0)
-  await expect(page.getByText(/OCR local ·/)).toBeVisible()
   await page.getByRole('button', { name: 'Salvar encarte' }).click()
   await expect(page.getByText('Originais e miniaturas salvos.')).toBeVisible()
   expect(uploaded()).toBe(true)
   await page.getByRole('button', { name: 'Publicar agora' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Confirmar' }).click()
   await expect(page.getByText('Encarte publicado.')).toBeVisible()
+  expect(analysisRequests).toEqual([])
 })
 
-test('uses the market category internally and opens the market after publishing', async ({ page }) => {
-  const original = await sharp(Buffer.from(`<svg width="1100" height="380" xmlns="http://www.w3.org/2000/svg"><rect width="1100" height="380" fill="white"/><text x="35" y="90" font-size="55">OFERTAS DA SEMANA</text><text x="35" y="285" font-size="48">VALIDO DE ${formatted(start)} A ${formatted(until)}</text></svg>`)).png().toBuffer()
-  await openFlyers(page, original, 'Hortifruti da semana')
-  await page.getByLabel('Selecionar arquivos').setInputFiles({ name: 'encarte.png', mimeType: 'image/png', buffer: original })
-  await page.getByText('Detalhes opcionais').click()
-  await expect(page.getByRole('textbox', { name: 'Título' })).toHaveValue('Hortifruti da semana', { timeout: 20000 })
-  await expect(page.getByLabel('Disponível até')).toHaveValue(until)
-  await expect(page.getByRole('combobox', { name: 'Supermercado' })).toHaveValue(marketId)
-  await expect(page.getByRole('combobox', { name: 'Categoria' })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Enviar, publicar e ver supermercado' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Confirmar' }).click()
-  await expect(page).toHaveURL(/\/sao-jose\/mercado\/mercado-teste$/)
+test('publishes two flyers with the same name and dates under different addresses', async ({ page }) => {
+  const original = await sharp({ create: { width: 1100, height: 400, channels: 3, background: '#356653' } }).png().toBuffer()
+  const newAddresses: string[] = []
+  page.on('request', request => {
+    if (!request.url().endsWith('/rpc/write_flyer')) return
+    const input = request.postDataJSON()
+    if (input.flyer_id === null) newAddresses.push(input.fields.slug)
+  })
+  await openFlyers(page, original, true)
+  for (let index = 0; index < 2; index++) {
+    if (index) {
+      await page.goto('/admin')
+      await page.getByRole('link', { name: 'Adicionar encarte' }).click()
+    }
+    await page.getByLabel('Selecionar arquivos').setInputFiles({ name: 'mercado-teste.png', mimeType: 'image/png', buffer: original })
+    await expect(page.getByRole('combobox', { name: 'Supermercado' })).toHaveValue(marketId)
+    await expect(page.getByRole('combobox', { name: 'Categoria' })).toHaveCount(0)
+    await page.getByLabel('Disponível a partir de').fill(start)
+    await page.getByLabel('Disponível até').fill(until)
+    await page.getByRole('button', { name: 'Enviar, publicar e ver supermercado' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Confirmar' }).click()
+    await expect(page).toHaveURL(/\/sao-jose\/mercado\/mercado-teste$/)
+  }
+  expect(newAddresses).toHaveLength(2)
+  expect(new Set(newAddresses).size).toBe(2)
+  expect(newAddresses.every(value => value.startsWith(`mercado-teste-${until}-`))).toBe(true)
 })
 
 function pdfFixture() {

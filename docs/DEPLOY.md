@@ -35,13 +35,13 @@ Com a conexão local configurada e a migration de catálogo aplicada, entre em `
 
 ## Operação de encartes e validade
 
-Aplique as migrations no ambiente de teste. No Supabase local, execute também `npx supabase@3.5.0 functions serve`. Em um projeto remoto já vinculado à CLI, publique as quatro funções com `npx supabase@3.5.0 functions deploy flyer-upload ai-settings extract-validity purge-expired-flyers --use-api --no-verify-jwt`. As três funções do painel validam a sessão com Supabase Auth e consultam o papel no banco. A purga valida um segredo exclusivo do cron.
+Aplique as migrations no ambiente de teste. No Supabase local, execute também `npx supabase@3.5.0 functions serve`. No projeto remoto, publique `npx supabase@3.5.0 functions deploy flyer-upload purge-expired-flyers --use-api --no-verify-jwt`. O upload valida a sessão e o papel do usuário. A purga valida um segredo exclusivo do cron.
 
 Para habilitar a agenda e a purga, gere um segredo aleatório de pelo menos 32 caracteres. Armazene-o no ambiente das Edge Functions em `ENCARTE_PURGE_SECRET` e no Vault em `encarte_purge_secret`. Salve no Vault, em `encarte_project_url`, a URL base do ambiente correspondente. O script `supabase/provision/flyer-cron.sql` agenda publicação a cada minuto e exclusão de encartes vencidos a cada cinco minutos. Rascunhos ficam fora dessa rotina. Valide a função com `dryRun: true` antes de ativar o agendamento.
 
 Os limites de upload e vigência são configurados em `site_settings` pelas chaves `image_mb`, `pdf_mb`, `max_pages`, `max_validity_days`, `default_validity_days`, `require_manual_dates`, `purge_grace_hours`, `abandoned_draft_days` e `purge_dry_run`. Os limites de upload também respeitam o teto do bucket. A cota local de cada provedor pode ser ajustada no painel.
 
-Acesse **Encartes** no painel e salve um encarte com PDF ou imagens. Verifique a prévia, a ordenação, as sugestões e a confirmação que antecede a publicação. Em **Inteligência artificial**, um proprietário pode configurar os três slots de modelos com visão. Ative somente contas sem cobrança habilitada. O OpenRouter exige um modelo com sufixo `:free`. Para os demais provedores, a confirmação do proprietário controla a ativação, pois a situação de faturamento é externa ao ENCARTE. Com todos os slots indisponíveis, o painel tenta OCR local em português.
+Acesse **Encartes** no painel, selecione um PDF ou imagens, escolha o supermercado e preencha o período de disponibilidade. Cada encarte recebe um endereço próprio, inclusive quando dois arquivos têm o mesmo nome e validade.
 
 A função SQL `flyer_gone` informa quando uma URL deve responder HTTP 410. A rota pública de encarte responde HTTP 410 quando a vigência termina ou há tombstone. Se o supermercado continua público, a resposta oferece acesso à página dele.
 
