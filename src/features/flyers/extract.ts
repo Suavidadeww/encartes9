@@ -6,7 +6,8 @@ import type { Suggestion } from './flyer-data'
 import { canvasBlob, imagePayload, readFlyerPdfText, renderFlyerPage } from './media'
 import type { PickedFile } from './media'
 
-const response = z.object({ title: z.string().trim().min(4).max(52).nullish(), validity: z.object({
+const response = z.object({ title: z.string().trim().min(4).max(52).nullish(),
+  market: z.string().max(100).optional(), city: z.string().max(100).optional(), validity: z.object({
   valid_from: z.iso.date().nullable(), valid_until: z.iso.date().nullable(),
   confidence: z.number().min(0).max(1), evidence: z.string(),
 }).nullable() })
@@ -47,7 +48,7 @@ async function pageSection(canvas: HTMLCanvasElement, start: number, end: number
 
 export async function extractFlyer(client: AdminSupabase, files: PickedFile[], maxDays: number, signal: AbortSignal) {
   const first = files[0]
-  if (!first) return { title: '', validity: undefined, text: '' }
+  if (!first) return { title: '', validity: undefined, text: '', market: undefined, city: undefined }
   const pdfPages = [...new Set([1, first.pages, Math.min(2, first.pages)])]
   const sources = first.mime === 'application/pdf'
     ? pdfPages.map(page => ({ file: first, page }))
@@ -63,71 +64,82 @@ export async function extractFlyer(client: AdminSupabase, files: PickedFile[], m
   texts.forEach(collectValidity)
   const hasReliablePdfText = Boolean(title && validity && validity.value.confidence >= 0.8)
 
-  const images: Blob[] = []
-  try {
-    if (!hasReliablePdfText) {
-      signal.throwIfAborted()
-      const [{ createWorker, OEM }, { default: workerPath }, { default: corePath }] = await Promise.all([
-        import('tesseract.js'),
-        import('tesseract.js/dist/worker.min.js?url'),
-        import('tesseract.js-core/tesseract-core-lstm.wasm.js?url'),
-      ])
-      signal.throwIfAborted()
-      const worker = await createWorker('por', OEM.LSTM_ONLY, {
-        workerPath, corePath, workerBlobURL: false, langPath: '/ocr', cacheMethod: 'none',
-      })
-      try {
-        for (const [index, { file, page }] of sources.entries()) {
-          signal.throwIfAborted()
-          if (index > 0 && validity && validity.value.confidence >= 0.8) break
-          const canvas = await renderFlyerPage(file.blob, file.mime, page, 1800)
-          if (!canvas) continue
-          const blob = await canvasBlob(canvas, 'image/jpeg', 0.78)
-          if (images.length < 2) images.push(blob.size <= 1_200_000 ? blob : await canvasBlob(canvas, 'image/jpeg', 0.45))
-          if (canvas.height >= 800) {
-            if (index === 0 && !title) {
-              const { data } = await worker.recognize(await pageSection(canvas, 0, 0.24))
-              texts.push(data.text)
-              title = titleFromCover(data.text)
-              collectValidity(data.text)
-            }
-            if (!validity || validity.value.confidence < 0.8) {
-              signal.throwIfAborted()
-              const { data } = await worker.recognize(await pageSection(canvas, 0.74, 1))
-              texts.push(data.text)
-              collectValidity(data.text)
-            }
-            if (title && validity && validity.value.confidence >= 0.8) continue
-          }
-          signal.throwIfAborted()
-          const { data } = await worker.recognize(blob)
-          texts.push(data.text)
-          if (index === 0 && !title) title = titleFromCover(data.text)
-          collectValidity(data.text)
-        }
-      } finally { await worker.terminate() }
-    }
-  } catch {
-    // Keep any results already found and let staff fill the remaining fields.
+  const stopLocal = new AbortController()
+  const localSignal = AbortSignal.any([signal, stopLocal.signal])
+  async function fromVision() {
+    const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(6500)])
+    try {
+      const cover = await renderFlyerPage(first.blob, first.mime, 1, 1400)
+      if (!cover || requestSignal.aborted) return undefined
+      const image = await canvasBlob(cover, 'image/jpeg', 0.68)
+      return await edge(client, 'extract-validity', {
+        images: [await imagePayload(image)], needsValidity: !hasReliablePdfText,
+      }, response, requestSignal)
+    } catch { return undefined }
   }
 
-  if (!signal.aborted) {
+  async function fromLocal() {
     try {
-      if (!images.length) {
-        const cover = await renderFlyerPage(first.blob, first.mime, 1, 1400)
-        if (cover) images.push(await canvasBlob(cover, 'image/jpeg', 0.55))
-      }
-      if (images.length && !signal.aborted) {
-        const selected = validity ? images.slice(0, 1) : images
-        const result = await edge(client, 'extract-validity', {
-          images: await Promise.all(selected.map(imagePayload)), needsValidity: !validity,
-        }, response)
-        if (result.title) title = result.title
-        if (!validity && result.validity && validityInRange(result.validity, today, maxDays)) validity = { source: 'ai', value: result.validity }
+      if (!hasReliablePdfText) {
+        localSignal.throwIfAborted()
+        const [{ createWorker, OEM }, { default: workerPath }, { default: corePath }] = await Promise.all([
+          import('tesseract.js'),
+          import('tesseract.js/dist/worker.min.js?url'),
+          import('tesseract.js-core/tesseract-core-lstm.wasm.js?url'),
+        ])
+        localSignal.throwIfAborted()
+        const worker = await createWorker('por', OEM.LSTM_ONLY, {
+          workerPath, corePath, workerBlobURL: false, langPath: '/ocr', cacheMethod: 'none',
+        })
+        try {
+          for (const [index, { file, page }] of sources.entries()) {
+            localSignal.throwIfAborted()
+            if (index > 0 && validity && validity.value.confidence >= 0.8) break
+            const canvas = await renderFlyerPage(file.blob, file.mime, page, 1800)
+            if (!canvas) continue
+            if (canvas.height >= 800) {
+              if (index === 0 && !title) {
+                const { data } = await worker.recognize(await pageSection(canvas, 0, 0.24))
+                texts.push(data.text)
+                title = titleFromCover(data.text)
+                collectValidity(data.text)
+              }
+              if (!validity || validity.value.confidence < 0.8) {
+                localSignal.throwIfAborted()
+                const { data } = await worker.recognize(await pageSection(canvas, 0.74, 1))
+                texts.push(data.text)
+                collectValidity(data.text)
+              }
+              if (title && validity && validity.value.confidence >= 0.8) continue
+            }
+            localSignal.throwIfAborted()
+            const { data } = await worker.recognize(await canvasBlob(canvas, 'image/jpeg', 0.78))
+            texts.push(data.text)
+            if (index === 0 && !title) title = titleFromCover(data.text)
+            collectValidity(data.text)
+          }
+        } finally { await worker.terminate() }
       }
     } catch {
-      // Local suggestions and manual review remain available when the provider is unavailable.
+      // Keep any results already found and let staff fill the remaining fields.
     }
   }
-  return { title, validity, text: texts.join('\n') }
+
+  const vision = fromVision()
+  const local = fromLocal()
+  const ai = await vision
+  const aiValidity = ai?.validity && validityInRange(ai.validity, today, maxDays) ? ai.validity : undefined
+  if (ai?.title && ai.market && aiValidity && aiValidity.confidence >= 0.85 && aiValidity.valid_from) {
+    stopLocal.abort()
+    return { title: ai.title, validity: validity ?? { source: 'ai' as const, value: aiValidity }, text: texts.join('\n'),
+      market: ai.market, city: ai.city }
+  }
+  await local
+  return {
+    title: ai?.title || title,
+    validity: validity ?? (aiValidity ? { source: 'ai' as const, value: aiValidity } : undefined),
+    text: texts.join('\n'),
+    market: ai?.market,
+    city: ai?.city,
+  }
 }

@@ -116,12 +116,14 @@ export type ProviderResult = {
   status: Status
   value: z.infer<typeof validitySchema> | null
   title?: string
+  market?: string
+  city?: string
   daily?: boolean
   retry?: number
 }
 
 function prompt(today: string) {
-  return `Hoje é ${today} em America/Sao_Paulo. Analise os produtos e o tema visual da capa de um encarte. Crie um título editorial novo, em português do Brasil, com 2 a 6 palavras e até 52 caracteres, como "Hortifruti da semana" ou "Sabores para a ceia". Não copie a manchete, o slogan ou a marca. Se o tema estiver indefinido, use "Ofertas de supermercado". Retorne SOMENTE JSON: {"title":"título curto","validity":{"valid_from":"YYYY-MM-DD"|null,"valid_until":"YYYY-MM-DD"|null,"confidence":0-1,"evidence":"trecho curto literal"}|null}. Use apenas datas sustentadas pelo encarte. Se não houver validade clara, preencha validity com null e mantenha o título.`
+  return `Hoje é ${today} em America/Sao_Paulo. Analise a capa do encarte. Crie um título editorial novo, em português do Brasil, de 2 a 6 palavras e até 52 caracteres, como "Hortifruti da semana" ou "Sabores para a ceia". Não copie a manchete, o slogan ou a marca. Retorne SOMENTE JSON: {"title":"título curto","market":"nome do supermercado que publicou o encarte"|null,"city":"cidade explicitamente indicada"|null,"validity":{"valid_from":"YYYY-MM-DD"|null,"valid_until":"YYYY-MM-DD"|null,"confidence":0-1,"evidence":"trecho curto literal"}|null}. Nunca invente supermercado, cidade ou validade. Se houver várias cidades ou nenhuma indicada, use city null. Se a validade não estiver clara, use validity null.`
 }
 
 function notOk(status: Status): ProviderResult { return { status, value: null } }
@@ -156,13 +158,15 @@ export async function readProvider(provider: Provider, secret: string, image: Pr
     }).parse(JSON.parse(response.body))
     const text = result.candidates?.[0]?.content.parts.find(part => part.text)?.text ?? result.choices?.[0]?.message.content ?? ''
     const data: unknown = JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g, ''))
-    const metadata = z.object({ title: z.unknown(), validity: z.unknown() }).safeParse(data)
+    const metadata = z.object({ title: z.unknown(), market: z.unknown(), city: z.unknown(), validity: z.unknown() }).safeParse(data)
     if (!metadata.success) return notOk('error')
     const value = validitySchema.safeParse(metadata.data.validity === undefined ? data : metadata.data.validity)
     const title = typeof metadata.data.title === 'string' ? metadata.data.title.replace(/\s+/g, ' ').trim() : ''
     const shortTitle = title.length >= 4 && title.length <= 52 && title.split(' ').length <= 6 ? title : undefined
     if (!value.success && !shortTitle && metadata.data.validity !== null) return notOk('error')
-    return { status: 'ok', value: value.data ?? null, title: shortTitle }
+    const label = z.string().trim().min(2).max(100)
+    return { status: 'ok', value: value.data ?? null, title: shortTitle,
+      market: label.safeParse(metadata.data.market).data, city: label.safeParse(metadata.data.city).data }
   } catch {
     return notOk('error')
   }

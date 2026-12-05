@@ -1,6 +1,7 @@
 import { z } from 'npm:zod@4.6.7'
 import { endpoint, readJson, RequestError, requireAdmin } from '../_shared/http.ts'
 import { providerImage, providerSchema, readProvider } from '../_shared/providers.ts'
+import type { ProviderResult } from '../_shared/providers.ts'
 import { providerSecret, recordProviderResult } from '../_shared/provider-state.ts'
 import { detectFlyerMime } from '../_shared/file-signature.ts'
 import { saoPauloDay } from '../_shared/validity.ts'
@@ -27,7 +28,7 @@ Deno.serve(endpoint(async request => {
   const today = saoPauloDay()
   const maxDays = z.object({ max_validity_days: z.number() }).parse(settings.data).max_validity_days
 
-  let title: string | null = null
+  const cover: Pick<ProviderResult, 'title' | 'market' | 'city'> = {}
   const validity = await tryValiditySlots(slots, input.data.images, today, maxDays, {
     key: slot => providerSecret(service, slot.id),
     reserve: async slot => {
@@ -36,6 +37,10 @@ Deno.serve(endpoint(async request => {
     },
     read: readProvider,
     record: (slot, result) => recordProviderResult(service, slot, result),
-  }, value => { title ??= value }, input.data.needsValidity)
-  return { title, validity }
+  }, value => {
+    cover.title ??= value.title
+    cover.market ??= value.market
+    cover.city ??= value.city
+  }, input.data.needsValidity)
+  return { ...cover, validity }
 }))

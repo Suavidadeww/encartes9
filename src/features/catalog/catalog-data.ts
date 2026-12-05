@@ -57,7 +57,7 @@ export async function fetchCatalog(
   return { rows: data ?? [], total: count ?? 0 }
 }
 
-export type CatalogOption = Pick<CatalogRow, 'id' | 'name' | 'active' | 'deleted_at'> & { state?: string }
+export type CatalogOption = Pick<CatalogRow, 'id' | 'name' | 'active' | 'deleted_at'> & { state?: string; slug?: string }
 
 export function optionLabel(option: CatalogOption) {
   return option.state ? `${option.name} (${option.state})` : option.name
@@ -69,8 +69,8 @@ async function fetchOptions(client: AdminSupabase, table: 'cities' | 'categories
 
   for (let start = 0; ; start += batchSize) {
     const query = table === 'cities'
-      ? client.from('cities').select('id,name,active,deleted_at,state')
-      : client.from('categories').select('id,name,active,deleted_at')
+      ? client.from('cities').select('id,name,slug,active,deleted_at,state')
+      : client.from('categories').select('id,name,slug,active,deleted_at')
     const { data, error } = await query.order('name').order('id')
       .range(start, start + batchSize - 1).abortSignal(signal)
     if (error) throw error

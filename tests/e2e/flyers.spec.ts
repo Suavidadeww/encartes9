@@ -7,6 +7,7 @@ import { mockSupabase, submitLogin } from './admin-session'
 const marketId = '30000000-0000-4000-8000-000000000051'
 const cityId = '10000000-0000-4000-8000-000000000051'
 const categoryId = '20000000-0000-4000-8000-000000000051'
+const seasonalId = '20000000-0000-4000-8000-000000000052'
 const flyerId = '40000000-0000-4000-8000-000000000051'
 const fileId = '50000000-0000-4000-8000-000000000051'
 const batchId = '60000000-0000-4000-8000-000000000051'
@@ -18,6 +19,7 @@ async function openFlyers(page: Page, original?: Buffer, suggestedTitle?: string
   let record: Record<string, unknown> | null = null
   let completed = false
   let receivedOriginal = false
+  let seasonal = false
   await mockSupabase(page, 'owner')
   await page.route(/https:\/\/encarte-test\.supabase\.co\/(?:rest\/v1\/(?!rpc\/current_admin_role)|storage\/v1\/object|functions\/v1\/)/, async route => {
     const request = route.request()
@@ -39,9 +41,19 @@ async function openFlyers(page: Page, original?: Buffer, suggestedTitle?: string
         case 'flyer_alerts': return { expires_soon: 0, failed_purge: 0, ai_unavailable: false }
         case 'flyer_limits':
           return { image_mb: 15, pdf_mb: 50, max_pages: 40, max_validity_days: 45, default_validity_days: 7, require_manual_dates: false }
-        case 'cities': return [{ id: cityId, name: 'São José', active: true, state: 'SP', deleted_at: null }]
-        case 'categories': return [{ id: categoryId, name: 'Mercados', active: true, deleted_at: null }]
-        case 'supermarkets': return [{ id: marketId, city_id: cityId, category_id: categoryId, name: 'Mercado teste', active: true, deleted_at: null }]
+        case 'cities': return [{ id: cityId, name: 'São José', slug: 'sao-jose', active: true, state: 'SP', deleted_at: null }]
+        case 'categories': {
+          if (request.method() === 'POST') {
+            expect(request.postDataJSON()).toMatchObject({ slug: 'hortifruti' })
+            seasonal = true
+            return { id: seasonalId }
+          }
+          return [{ id: categoryId, name: 'Mercados', active: true, deleted_at: null },
+            ...(seasonal ? [{ id: seasonalId, name: 'Hortifrúti', slug: 'hortifruti', active: true, deleted_at: null }] : [])]
+        }
+        case 'supermarkets': return [{ id: marketId, city_id: cityId, category_id: categoryId, name: 'Mercado teste', slug: 'mercado-teste', active: true, deleted_at: null },
+          ...(suggestedTitle ? [{ id: '30000000-0000-4000-8000-000000000052', city_id: cityId, category_id: categoryId,
+            name: 'Outro mercado', slug: 'outro-mercado', active: true, deleted_at: null }] : [])]
         case 'admin_dashboard': return { visitors: 0, visits: 0, views: 0, published: 0, scheduled: 0, expiring: 0, removed: 0, failed: 0, markets: 1, flyer_due: [] }
         case 'flyers':
           return record && request.headers()['accept']?.includes('object') ? record : record ? [record] : []
@@ -51,7 +63,7 @@ async function openFlyers(page: Page, original?: Buffer, suggestedTitle?: string
         case 'write_flyer': {
           const input = request.postDataJSON()
           record = {
-            id: flyerId, city_id: cityId, supermarket_id: marketId, category_id: categoryId,
+            id: flyerId, city_id: cityId, supermarket_id: marketId, category_id: input.fields.category_id,
             title: input.fields.title, slug: input.fields.slug, description: null,
             status: input.operation === 'publish' ? 'published' : 'draft',
             updated_at: '2026-12-03T12:00:00+00:00', purge_token: null, purge_failed_at: null,
@@ -71,7 +83,7 @@ async function openFlyers(page: Page, original?: Buffer, suggestedTitle?: string
           completed = true
           return { thumbnailFailures: 0 }
         }
-        case 'extract-validity': return { title: suggestedTitle, validity: null }
+        case 'extract-validity': return { title: suggestedTitle, market: suggestedTitle ? 'Mercado teste' : undefined, validity: null }
         default: return null
       }
     })()
@@ -103,12 +115,17 @@ test('preserves uploaded bytes, falls back to local OCR and publishes confirmed 
   await expect(page.getByText('Encarte publicado.')).toBeVisible()
 })
 
-test('uses the generated title even when OCR already found the validity', async ({ page }) => {
+test('uses the generated title, creates the category and opens the market after publishing', async ({ page }) => {
   const original = await sharp(Buffer.from(`<svg width="1100" height="380" xmlns="http://www.w3.org/2000/svg"><rect width="1100" height="380" fill="white"/><text x="35" y="90" font-size="55">OFERTAS DA SEMANA</text><text x="35" y="285" font-size="48">VALIDO DE ${formatted(start)} A ${formatted(until)}</text></svg>`)).png().toBuffer()
   await openFlyers(page, original, 'Hortifruti da semana')
   await page.getByLabel('Selecionar arquivos').setInputFiles({ name: 'encarte.png', mimeType: 'image/png', buffer: original })
   await expect(page.getByRole('textbox', { name: 'Título' })).toHaveValue('Hortifruti da semana', { timeout: 20000 })
   await expect(page.getByLabel('Válido até')).toHaveValue(until)
+  await expect(page.getByRole('combobox', { name: 'Supermercado' })).toHaveValue(marketId)
+  await expect(page.getByRole('combobox', { name: 'Categoria' })).toHaveValue('auto-category')
+  await page.getByRole('button', { name: 'Enviar, publicar e ver supermercado' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirmar' }).click()
+  await expect(page).toHaveURL(/\/sao-jose\/mercado\/mercado-teste$/)
 })
 
 function pdfFixture() {

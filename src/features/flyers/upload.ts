@@ -20,14 +20,19 @@ async function send(client: AdminSupabase, upload: z.infer<typeof target>, blob:
 }
 
 async function uploadThumbs(client: AdminSupabase, file: PickedFile, thumbs: z.infer<typeof prepared>['targets'][number]['thumbs']) {
-  for (const width of [480, 960] as const) {
-    try {
-      const image = await renderFlyerPage(file.blob, file.mime, 1, width)
-      if (image) await send(client, thumbs[width], await canvasBlob(image, 'image/webp'), 'image/webp')
-    } catch {
-      // A thumbnail is optional; the server validates and keeps the original.
-    }
-  }
+  const large = await renderFlyerPage(file.blob, file.mime, 1, 960).catch(() => null)
+  if (!large) return
+  const small = document.createElement('canvas')
+  const ratio = Math.min(1, 480 / large.width)
+  small.width = Math.max(1, Math.round(large.width * ratio))
+  small.height = Math.max(1, Math.round(large.height * ratio))
+  const context = small.getContext('2d')
+  context?.drawImage(large, 0, 0, small.width, small.height)
+  // Thumbnail failures must not reject a valid original.
+  await Promise.allSettled([
+    canvasBlob(large, 'image/webp').then(blob => send(client, thumbs[960], blob, 'image/webp')),
+    context && canvasBlob(small, 'image/webp').then(blob => send(client, thumbs[480], blob, 'image/webp')),
+  ])
 }
 
 export async function uploadFlyer(client: AdminSupabase, flyer: Flyer, files: PickedFile[]) {
@@ -43,8 +48,8 @@ export async function uploadFlyer(client: AdminSupabase, flyer: Flyer, files: Pi
       const file = files[position]
       const item = batch.targets[position]
       if (!item.original) throw new Error('O envio do original não foi autorizado.')
-      await send(client, item.original, file.blob, file.mime)
-      await uploadThumbs(client, file, item.thumbs)
+      const [original] = await Promise.allSettled([send(client, item.original, file.blob, file.mime), uploadThumbs(client, file, item.thumbs)])
+      if (original.status === 'rejected') throw original.reason
     }
   }
   const results = await Promise.allSettled([uploadNext(), uploadNext()])

@@ -60,8 +60,8 @@ export function flyerError(error: unknown) {
   return 'Não foi possível concluir a operação.'
 }
 
-export async function edge<T>(client: AdminSupabase, name: string, body: Record<string, unknown>, schema: z.ZodType<T>) {
-  const { data, error } = await client.functions.invoke(name, { body })
+export async function edge<T>(client: AdminSupabase, name: string, body: Record<string, unknown>, schema: z.ZodType<T>, signal?: AbortSignal) {
+  const { data, error } = await client.functions.invoke(name, { body, signal })
   if (error instanceof FunctionsHttpError) {
     const parsed = z.object({ error: z.string() }).safeParse(await error.context.json().catch(() => null))
     throw new Error(parsed.success ? parsed.data.error : 'Não foi possível acessar a função.')
@@ -114,9 +114,9 @@ export async function loadFlyers(client: AdminSupabase, search: string, status: 
 }
 
 export async function loadMarketOptions(client: AdminSupabase, signal: AbortSignal) {
-  const markets: { id: string; name: string; city_id: string; category_id: string; active: boolean; deleted_at: string | null }[] = []
+  const markets: { id: string; name: string; slug: string; city_id: string; category_id: string; active: boolean; deleted_at: string | null }[] = []
   for (let start = 0; ; start += 250) {
-    const { data, error } = await client.from('supermarkets').select('id,name,city_id,category_id,active,deleted_at')
+    const { data, error } = await client.from('supermarkets').select('id,name,slug,city_id,category_id,active,deleted_at')
       .order('name').order('id').range(start, start + 249).abortSignal(signal)
     if (error) throw error
     markets.push(...data)
