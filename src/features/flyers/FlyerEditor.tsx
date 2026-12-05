@@ -64,6 +64,24 @@ function reordered<T>(files: T[], from: number, to: number) {
 const operationText = { publish: 'Publicar agora', schedule: 'Agendar', unpublish: 'Despublicar', archive: 'Excluir', duplicate: 'Duplicar' }
 type Confirmation = Exclude<FlyerOperation, 'save'> | 'duplicate'
 
+type PublishProgress = { value: number; total: number; label: string }
+
+function PublishProgressBar({ progress }: { progress: PublishProgress }) {
+  return (
+    <div className="space-y-3 rounded-panel border border-ink/10 bg-ice p-4">
+      <p role="status" className="flex items-center gap-2 text-sm font-semibold text-ink">
+        <Upload aria-hidden="true" size={17} />{progress.label}
+      </p>
+      <progress className="block h-3 w-full rounded-full accent-brand" aria-label="Progresso da publicação"
+        value={progress.value} max={progress.total} />
+    </div>
+  )
+}
+
+function displayDay(day: string) {
+  return day.split('-').reverse().join('/')
+}
+
 export function FlyerEditor({ client, initial, choices, limits, onClose, onChange, onRefreshChoices }: {
   client: AdminSupabase
   initial: Flyer | null
@@ -82,6 +100,7 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
   const [preview, setPreview] = useState<PickedFile | FlyerFile>()
   const [confirmation, setConfirmation] = useState<Confirmation>()
   const [busy, setBusy] = useState(false)
+  const [progress, setProgress] = useState<PublishProgress>()
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const titleEdited = useRef(Boolean(initial))
@@ -106,6 +125,8 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
   const needsSchedule = dates.start > today
   const pastValidity = Boolean(dates.end && dates.end < today)
   const missingMarket = !choices.markets.some(item => item.active && !item.deleted_at)
+  const marketName = choices.markets.find(item => item.id === fields.market)?.name
+  const confirmsPublication = confirmation === 'publish' || confirmation === 'schedule'
   const quickPublish = Boolean(picked.length && record?.status !== 'published' && !pastValidity)
 
   function selectDocuments(next: PickedFile[]) {
@@ -159,18 +180,30 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
       return
     }
     setError(''); setMessage(''); setBusy(true)
+    const steps = sending.length + 3
+    const reportProgress = (value: number, label: string) => {
+      if (releasing) setProgress({ value, total: steps, label })
+    }
+    reportProgress(1, sendAndRelease ? 'Preparando o envio…' : operation === 'schedule' ? 'Agendando o encarte…' : 'Publicando no catálogo…')
+    let fileSaved = false
     try {
       let updated = await saveFlyer(client, record, sendAndRelease ? 'save' : operation, payload, dates)
       setRecord(updated)
       if (operation === 'archive') { onChange(); onClose(); return }
       setFields(previous => ({ ...previous, slug: updated.slug, category: payload.category }))
       if ((operation === 'save' || sendAndRelease) && sending.length) {
-        const upload = await uploadFlyer(client, updated, sending)
+        const upload = await uploadFlyer(client, updated, sending, state => {
+          const label = state.phase === 'verifying' ? 'Verificando os arquivos enviados…'
+            : `Enviando arquivos · ${state.completed} de ${state.total}`
+          reportProgress(1 + state.completed, label)
+        })
+        fileSaved = true
+        setPicked([])
         updated = await reloadFlyer(client, updated.id)
         setRecord(updated)
-        setPicked([])
         void cache.invalidateQueries({ queryKey: ['flyer-files', updated.id] })
         if (sendAndRelease) {
+          reportProgress(steps - 1, operation === 'schedule' ? 'Agendando o encarte…' : 'Publicando no catálogo…')
           updated = await saveFlyer(client, updated, operation, payload, dates)
           setRecord(updated)
         }
@@ -189,9 +222,13 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
         if (city?.slug && market?.slug) void navigate(`/${city.slug}/mercado/${market.slug}`)
       }
     } catch (reason) {
-      setError(flyerError(reason))
+      const detail = flyerError(reason)
+      setError(fileSaved && releasing ? `${detail} Os arquivos já estão salvos. Você pode tentar publicar de novo.` : detail)
       onChange()
-    } finally { setBusy(false) }
+    } finally {
+      setProgress(undefined)
+      setBusy(false)
+    }
   }
 
   async function storedPicks(): Promise<PickedFile[]> {
@@ -249,7 +286,10 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
       <button className="mb-3 inline-flex min-h-10 items-center gap-2 text-sm font-semibold underline underline-offset-4" type="button" disabled={busy} onClick={onClose}>
         <ArrowLeft aria-hidden="true" size={16} /> Voltar aos encartes
       </button>
-      <h1 className="text-3xl font-bold tracking-tight">{record ? 'Editar encarte' : 'Novo encarte'}</h1>
+      <header className="contrast-surface flex items-center gap-4 rounded-panel p-5 sm:p-6">
+        <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-brand text-ink"><Upload aria-hidden="true" size={22} /></span>
+        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{record ? 'Editar encarte' : 'Novo encarte'}</h1>
+      </header>
       {locked && <p role="alert" className="mt-4 rounded-lg bg-ice p-3">Este encarte está em processo de purga.</p>}
       {message && <p role="status" className="mt-4 rounded-lg bg-ice p-3">{message}</p>}
       {error && !confirmation && <p role="alert" className="mt-4 text-red-800">{error}</p>}
@@ -370,16 +410,24 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
       {preview && <FlyerPreview client={client} file={preview} onClose={() => setPreview(undefined)} />}
       {confirmation && (
         <CatalogDialog title={`${operationText[confirmation]}?`} busy={busy} onClose={() => setConfirmation(undefined)}>
-          <p>{confirmation === 'archive' ? 'O encarte sairá do catálogo. Seus arquivos serão removidos pela rotina de purga.'
+          {confirmsPublication && (
+            <div className="mb-4 rounded-panel border border-ink/10 p-4">
+              <p className="break-words font-bold">{fields.title.trim() || 'Encarte de ofertas'}</p>
+              <p className="mt-1 text-sm text-muted">{marketName}</p>
+              {dates.end && <p className="mt-2 text-sm font-medium">{dates.start ? `De ${displayDay(dates.start)} até ${displayDay(dates.end)}` : `Disponível até ${displayDay(dates.end)}`}</p>}
+            </div>
+          )}
+          {progress ? <PublishProgressBar progress={progress} /> : <p className="text-sm text-muted">
+{confirmation === 'archive' ? 'O encarte sairá do catálogo. Seus arquivos serão removidos pela rotina de purga.'
             : confirmation === 'duplicate' ? 'Uma cópia dos originais será salva em outro rascunho.'
               : confirmation === 'unpublish' ? 'O encarte sairá do catálogo público.'
-                : 'Confira a validade antes de confirmar. O encarte e seus arquivos serão apagados ao vencer.'}</p>
-          {error && <p role="alert" className="mt-2 text-red-800">{error}</p>}
+                : 'O encarte ficará disponível no período acima e será removido ao vencer.'}</p>}
+          {error && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
           <div className="mt-4 flex flex-wrap justify-end gap-2">
             <button type="button" className={secondaryButton} disabled={busy} onClick={() => setConfirmation(undefined)}>Cancelar</button>
             <button type="button" className={primaryButton} disabled={busy}
               onClick={() => void (confirmation === 'duplicate' ? more('duplicate') : run(confirmation))}>
-              {busy ? 'Processando…' : 'Confirmar'}
+              {progress ? 'Em andamento…' : busy ? 'Processando…' : 'Confirmar'}
             </button>
           </div>
         </CatalogDialog>

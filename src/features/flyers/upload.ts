@@ -35,13 +35,17 @@ async function uploadThumbs(client: AdminSupabase, file: PickedFile, thumbs: z.i
   ])
 }
 
-export async function uploadFlyer(client: AdminSupabase, flyer: Flyer, files: PickedFile[]) {
+export type UploadProgress = { phase: 'sending' | 'verifying'; completed: number; total: number }
+
+export async function uploadFlyer(client: AdminSupabase, flyer: Flyer, files: PickedFile[], progress?: (state: UploadProgress) => void) {
   const batch = await edge(client, 'flyer-upload', {
     action: 'prepare', flyerId: flyer.id, version: flyer.updated_at,
     files: files.map(file => ({ mime: file.mime, size: file.blob.size })),
   }, prepared)
   if (batch.targets.length !== files.length) throw new Error('Envio incompleto.')
   let index = 0
+  let completed = 0
+  progress?.({ phase: 'sending', completed, total: files.length })
   async function uploadNext() {
     while (index < files.length) {
       const position = index++
@@ -50,10 +54,13 @@ export async function uploadFlyer(client: AdminSupabase, flyer: Flyer, files: Pi
       if (!item.original) throw new Error('O envio do original não foi autorizado.')
       const [original] = await Promise.allSettled([send(client, item.original, file.blob, file.mime), uploadThumbs(client, file, item.thumbs)])
       if (original.status === 'rejected') throw original.reason
+      completed++
+      progress?.({ phase: 'sending', completed, total: files.length })
     }
   }
   const results = await Promise.allSettled([uploadNext(), uploadNext()])
   if (results.some(result => result.status === 'rejected')) throw new Error('Envio incompleto. Os arquivos anteriores foram preservados.')
+  progress?.({ phase: 'verifying', completed, total: files.length })
   return edge(client, 'flyer-upload', { action: 'commit', batchId: batch.batchId }, committed)
 }
 

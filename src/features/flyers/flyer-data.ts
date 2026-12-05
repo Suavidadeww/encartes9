@@ -46,7 +46,6 @@ const errors: Record<string, string> = {
   requires_valid_files: 'Envie os arquivos antes de publicar ou agendar.',
   inactive_market_or_city: 'O supermercado e a cidade precisam estar ativos.',
   flyer_changed: 'O encarte mudou em outro acesso. Reabra o cadastro para continuar.',
-  flyer_plan_limit: 'O limite de encartes ativos do plano foi atingido neste período. Ajuste as datas ou libere uma vaga.',
   public_slug_locked: 'O endereço de um encarte já publicado ou agendado é preservado.',
 }
 export function flyerError(error: unknown) {

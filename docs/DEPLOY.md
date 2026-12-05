@@ -77,7 +77,7 @@ O banco registra somente uma chave derivada para deduplicação e uma origem opc
 
 A migration comercial inclui Gratuito, Essencial e Destaque. O Gratuito começa com cinco encartes ativos. Essencial e Destaque ficam inativos até o proprietário definir o preço. Os limites iniciais de Essencial e Destaque são dez e vinte encartes. Use **Planos** para alterar valores, periodicidade, limites e benefícios.
 
-Em **Assinaturas**, selecione um supermercado e um plano, informe a vigência e salve. Em seguida, use **Aprovar**. O último dia da vigência inclui o dia inteiro no fuso de São Paulo. A aprovação impede períodos sobrepostos para o mesmo supermercado. O limite de encartes considera publicações e reservas simultâneas em cada período. Após uma redução de limite, os encartes já no ar permanecem até o fim da vigência. O agendador reavalia novos encartes antes de publicar.
+Em **Assinaturas**, selecione um supermercado e um plano, informe a vigência e salve. Em seguida, use **Aprovar**. O último dia da vigência inclui o dia inteiro no fuso de São Paulo. A aprovação impede períodos sobrepostos para o mesmo supermercado. A quantidade de encartes publicados ou agendados é independente do plano comercial.
 
 O destaque prioriza os encartes na home. A página comercial pode receber um texto próprio na assinatura. Para vincular um banner do plano, selecione o supermercado no cadastro da campanha. A consulta de visualizações usa os eventos já registrados para encartes vinculados. A instrumentação e os relatórios consolidados entram na etapa de estatísticas.
 

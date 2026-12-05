@@ -55,11 +55,7 @@ export async function savePlan(client: AdminSupabase, previous: Plan | undefined
   const name = readText(form, 'name')
   const slug = previous?.slug ?? toSlug(name)
   const billing = periods.find(period => period === readText(form, 'billing'))
-  const maximum = readText(form, 'maximum')
-  const cap = maximum ? Number(maximum) : null
-  if (!name || !slug || !billing || (cap !== null && (!Number.isInteger(cap) || cap <= 0 || cap > 2_147_483_647))) {
-    throw new Error('Confira o nome, a periodicidade e o limite de encartes.')
-  }
+  if (!name || !slug || !billing) throw new Error('Confira o nome e a periodicidade.')
   const price = brlCents(readText(form, 'price'))
   const active = form.has('active')
   if (slug === 'gratuito' && price !== 0) throw new Error('O plano Gratuito deve ter preço zero.')
@@ -67,7 +63,7 @@ export async function savePlan(client: AdminSupabase, previous: Plan | undefined
     throw new Error('Defina um preço acima de zero antes de ativar este plano.')
   }
   const fields: PlanFields = {
-    name, slug, price_cents: price, billing_period: billing, max_active_flyers: cap, active,
+    name, slug, price_cents: price, billing_period: billing, max_active_flyers: null, active,
     benefits: Object.fromEntries(Object.keys(benefits).map(key => [key, form.has(key)])),
   }
   const mutation = previous

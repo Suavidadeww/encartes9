@@ -15,8 +15,8 @@ insert into public.categories(id,name,slug) values
 insert into public.supermarkets(id,city_id,category_id,name,slug) values
   ('93000000-0000-4000-8000-000000000001','91000000-0000-4000-8000-000000000001','92000000-0000-4000-8000-000000000001','Mercado A','mercado-a'),
   ('93000000-0000-4000-8000-000000000002','91000000-0000-4000-8000-000000000001','92000000-0000-4000-8000-000000000001','Mercado B','mercado-b');
-update public.plans set max_active_flyers = 1 where slug = 'gratuito';
-update public.plans set max_active_flyers = 2, price_cents = 100, active = true where slug = 'destaque';
+update public.plans set price_cents = 100, active = true where slug = 'destaque';
+update public.plans set max_active_flyers = 1 where slug in ('gratuito','destaque');
 
 insert into public.flyers (supermarket_id,city_id,category_id,title,slug,status,valid_from,valid_until) values
   ('93000000-0000-4000-8000-000000000001','91000000-0000-4000-8000-000000000001','92000000-0000-4000-8000-000000000001',
@@ -94,37 +94,23 @@ reset role;
 do $$
 declare market constant uuid := '93000000-0000-4000-8000-000000000001';
 begin
-  if app_private.market_plan_limit(market,now()+interval '3 days') <> 1 then
-    raise exception 'The paid quota survived its subscription';
-  end if;
   insert into public.flyers (supermarket_id,city_id,category_id,title,slug,status,valid_from,valid_until)
   values (market,'91000000-0000-4000-8000-000000000001','92000000-0000-4000-8000-000000000001',
     'Segundo','segundo','published',now()-interval '2 minutes',now()+interval '1 day');
-  begin
-    update public.flyers set valid_until=now()+interval '3 days' where slug='segundo';
-    raise exception 'A flyer exceeded the fallback quota after expiry';
-  exception when sqlstate 'P9001' then null;
-  end;
-  begin
-    insert into public.flyers (supermarket_id,city_id,category_id,title,slug,status,valid_from,valid_until)
-    values (market,'91000000-0000-4000-8000-000000000001','92000000-0000-4000-8000-000000000001',
-      'Terceiro','terceiro','scheduled',now()+interval '1 hour',now()+interval '2 hours');
-    raise exception 'The scheduled flyer was accepted beyond the quota';
-  exception when sqlstate 'P9001' then null;
-  end;
-  update public.plans set max_active_flyers=3 where slug='destaque';
+  update public.flyers set valid_until=now()+interval '3 days' where slug='segundo';
+  if (select valid_until from public.flyers where slug='segundo') <> now()+interval '3 days' then
+    raise exception 'The flyer did not extend past the end of the subscription';
+  end if;
   insert into public.flyers (supermarket_id,city_id,category_id,title,slug,status,valid_from,valid_until)
   values (market,'91000000-0000-4000-8000-000000000001','92000000-0000-4000-8000-000000000001',
     'Reserva A','reserva-a','scheduled',now()-interval '1 minute',now()+interval '3 hours');
-  update public.plans set max_active_flyers=2 where slug='destaque';
-  update public.flyers set status='unpublished' where slug='encarte-b';
   insert into public.flyers (supermarket_id,city_id,category_id,title,slug,status,valid_from,valid_until)
   values ('93000000-0000-4000-8000-000000000002','91000000-0000-4000-8000-000000000001','92000000-0000-4000-8000-000000000001',
     'Reserva B','reserva-b','scheduled',now()-interval '1 minute',now()+interval '3 hours');
   perform app_private.publish_due_flyers();
-  if (select status from public.flyers where slug='reserva-a') is distinct from 'scheduled'
+  if (select status from public.flyers where slug='reserva-a') is distinct from 'published'
     or (select status from public.flyers where slug='reserva-b') is distinct from 'published' then
-    raise exception 'A quota-blocked reservation interrupted the rest of the publishing run';
+    raise exception 'The publishing run left valid scheduled flyers unpublished';
   end if;
 end;
 $$;

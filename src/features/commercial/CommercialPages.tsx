@@ -42,11 +42,6 @@ function PlanEditor({ client, plan, onClose, onSaved }: {
           {periods.map(period => <option key={period} value={period}>{periodLabel[period]}</option>)}
         </select>
       </label>
-      <label className="block">Limite de encartes ativos
-        <input className={inputClass} name="maximum" type="number" min={1} max={2147483647}
-          defaultValue={plan?.max_active_flyers ?? ''} aria-describedby="plan-limit-help" />
-      </label>
-      <p className="text-sm text-muted" id="plan-limit-help">Deixe em branco para permitir encartes sem limite.</p>
       <fieldset className="rounded-panel border border-ink/20 px-3 pb-2">
         <legend className="px-1 font-semibold">Benefícios</legend>
         {Object.entries(benefits).map(([key, label]) => (
@@ -81,7 +76,7 @@ export function PlansPage({ client, scope }: AdminProps) {
             <h2 className="text-xl font-bold">{plan.name}</h2>
             <p>{plan.price_cents === 0 && ['essencial', 'destaque'].includes(plan.slug)
               ? 'Preço a definir' : money.format(plan.price_cents / 100)} · {periodLabel[plan.billing_period]}</p>
-            <p>{plan.active ? 'Ativo' : 'Inativo'} · {plan.max_active_flyers ?? 'Sem limite de'} encartes ativos</p>
+            <p>{plan.active ? 'Ativo' : 'Inativo'} · Encartes sem limite</p>
             {selectedBenefits(plan.benefits).length > 0 && <ul className="list-disc pl-5 text-sm">
               {selectedBenefits(plan.benefits).map(key => <li key={key}>{benefits[key]}</li>)}
             </ul>}

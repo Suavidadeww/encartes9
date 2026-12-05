@@ -13,7 +13,7 @@ const batchId = '60000000-0000-4000-8000-000000000051'
 const start = saoPauloDay()
 const until = addDays(start, 5)
 
-async function openFlyers(page: Page, original?: Buffer, multipleMarkets = false) {
+async function openFlyers(page: Page, original?: Buffer, multipleMarkets = false, waitForUpload?: () => Promise<void>) {
   let record: Record<string, unknown> | null = null
   let completed = false
   let receivedOriginal = false
@@ -33,7 +33,7 @@ async function openFlyers(page: Page, original?: Buffer, multipleMarkets = false
       if (path.endsWith('original.png') && original) receivedOriginal = Boolean(request.postDataBuffer()?.includes(original))
       await route.fulfill({ json: { Key: path }, headers }); return
     }
-    const result = (() => {
+    const result = await (async () => {
       switch (path.split('/').at(-1)) {
         case 'flyer_alerts': return { expires_soon: 0, failed_purge: 0, ai_unavailable: false }
         case 'flyer_limits':
@@ -67,10 +67,13 @@ async function openFlyers(page: Page, original?: Buffer, multipleMarkets = false
         }
         case 'flyer-upload': {
           const input = request.postDataJSON()
-          if (input.action === 'prepare') return {
-            batchId,
-            targets: [{ original: { path: 'flyers/original.png', token: 'test' },
-              thumbs: { 480: { path: 'flyers/thumb480.webp', token: 'test' }, 960: { path: 'flyers/thumb960.webp', token: 'test' } } }],
+          if (input.action === 'prepare') {
+            await waitForUpload?.()
+            return {
+              batchId,
+              targets: [{ original: { path: 'flyers/original.png', token: 'test' },
+                thumbs: { 480: { path: 'flyers/thumb480.webp', token: 'test' }, 960: { path: 'flyers/thumb960.webp', token: 'test' } } }],
+            }
           }
           completed = true
           return { thumbnailFailures: 0 }
@@ -119,7 +122,9 @@ test('publishes two flyers with the same name and dates under different addresse
     const input = request.postDataJSON()
     if (input.flyer_id === null) newAddresses.push(input.fields.slug)
   })
-  await openFlyers(page, original, true)
+  let resumeUpload = () => {}
+  const pendingUpload = new Promise<void>(resolve => { resumeUpload = resolve })
+  await openFlyers(page, original, true, () => pendingUpload)
   for (let index = 0; index < 2; index++) {
     if (index) {
       await page.goto('/admin')
@@ -131,7 +136,13 @@ test('publishes two flyers with the same name and dates under different addresse
     await page.getByLabel('Disponível a partir de').fill(start)
     await page.getByLabel('Disponível até').fill(until)
     await page.getByRole('button', { name: 'Enviar, publicar e ver supermercado' }).click()
-    await page.getByRole('dialog').getByRole('button', { name: 'Confirmar' }).click()
+    const confirmation = page.getByRole('dialog')
+    await confirmation.getByRole('button', { name: 'Confirmar' }).click()
+    if (!index) {
+      await expect(confirmation.getByRole('progressbar', { name: 'Progresso da publicação' })).toBeVisible()
+      await expect(confirmation.getByRole('status')).toHaveText('Preparando o envio…')
+      resumeUpload()
+    }
     await expect(page).toHaveURL(/\/sao-jose\/mercado\/mercado-teste$/)
   }
   expect(newAddresses).toHaveLength(2)
