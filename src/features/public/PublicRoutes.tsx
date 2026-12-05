@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, MapPin } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import type { Location } from 'react-router-dom'
 import logo from '../../../brand/logo.svg'
 import { catalogConfigured, loadCities, prerenderedCities } from './catalog-api'
+import type { CatalogFlyer } from './catalog-api'
 import { CatalogHome, CatalogUnavailable } from './CatalogHome'
 import { FlyerEntryPage, LegalPage, legalLinks, MarketPage, MissingPage } from './CatalogPages'
 import { readCityPreference, saveCityPreference, updateParams } from './catalog-state'
@@ -21,7 +23,10 @@ function AdPreferencesButton() {
 
 export function PublicRoutes() {
   const offline = useOffline()
-  const { pathname } = useLocation()
+  const location = useLocation()
+  const quick = /^\/[^/]+\/encarte\/[^/]+$/.test(location.pathname)
+    ? (location.state as { quickFlyer?: { background: Location; card: CatalogFlyer } } | null)?.quickFlyer : undefined
+  const { pathname } = quick?.background ?? location
   const [params] = useSearchParams()
   const navigate = useNavigate()
   const [preferred, setPreferred] = useState(readCityPreference)
@@ -81,7 +86,7 @@ export function PublicRoutes() {
       <AdConsent>
         <PublicStats />
         {offline && pathname !== '/offline' && <p className="public-container pwa-network" role="status">Você está offline — encartes podem estar desatualizados</p>}
-        <Routes>
+        <Routes location={quick?.background ?? location}>
           <Route path="/offline" element={<OfflinePage />} />
           <Route path="/" element={homeCity ? <CatalogHome key={homeCity.slug} city={homeCity} /> : unavailable} />
           {legalLinks.map(([path]) => <Route path={path} key={path} element={<LegalPage key={path} onClearCity={() => { saveCityPreference(''); setPreferred('') }} />} />)}
@@ -93,7 +98,7 @@ export function PublicRoutes() {
         </Routes>
 
         <div className="public-container"><AdPlacements position="footer" /></div>
-        <footer className="contrast-surface">
+        <footer className="public-footer contrast-surface">
           <div className="public-container public-footer-inner">
             <Link to="/" aria-label="ENCARTE, início"><img src={logo} width={110} height={26} alt="ENCARTE" /></Link>
             <nav aria-label="Informações do site">
@@ -102,7 +107,28 @@ export function PublicRoutes() {
             </nav>
           </div>
         </footer>
+        {quick && <Routes><Route path="/:cidade/encarte/:slug" element={<QuickFlyer card={quick.card} />} /></Routes>}
       </AdConsent>
     </div>
+  )
+}
+
+function QuickFlyer({ card }: { card: CatalogFlyer }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const navigate = useNavigate()
+  const close = () => { void navigate(-1) }
+  useEffect(() => {
+    const element = dialog.current
+    if (element && !element.open) element.showModal()
+    return () => { if (element?.open) element.close() }
+  }, [])
+  return (
+    <dialog ref={dialog} className="public-quick-flyer" aria-label={`Encarte: ${card.title}`} onCancel={event => { event.preventDefault(); close() }}>
+      <div className="public-quick-bar contrast-surface">
+        <span>{card.title}</span>
+        <button type="button" className="public-button" onClick={close}>Fechar encarte</button>
+      </div>
+      <FlyerEntryPage preview={card} />
+    </dialog>
   )
 }

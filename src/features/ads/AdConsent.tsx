@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { X } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import type { ReactNode } from 'react'
@@ -81,15 +82,19 @@ export function AdConsent({ children }: { children: ReactNode }) {
 
   const visible = (campaigns.data ?? []).filter(campaign => Date.parse(campaign.ends_at) >= now)
   const ask = !consent && Boolean(catalogConfigured || config.data?.enabled || visible.length)
+  const refuse = () => choose({ google: false, clicks: false, analytics: false })
 
   return (
     <PublicAds.Provider value={{ config: config.data, campaigns: visible, consent, openPreferences: () => setOpen(true) }}>
       {ask && (
         <section className="public-container ad-consent" aria-label="Escolhas de privacidade">
-          <p>Escolha se autoriza anúncios do Google, contagem de cliques em patrocinadores e estatísticas de uso. <Link to="/cookies">Saiba como usamos essas preferências.</Link></p>
+          <div className="ad-consent-text">
+            <p>Você escolhe se permite anúncios do Google, contagem de cliques e estatísticas de uso. <Link to="/cookies">Saiba mais</Link></p>
+            <button type="button" className="ad-consent-close" aria-label="Fechar aviso de privacidade" onClick={refuse}><X aria-hidden="true" size={18} /></button>
+          </div>
           <div className="flex flex-wrap gap-2">
             <button type="button" className="public-button" onClick={() => choose({ google: true, clicks: true, analytics: true })}>Aceitar</button>
-            <button type="button" className="public-button" onClick={() => choose({ google: false, clicks: false, analytics: false })}>Recusar</button>
+            <button type="button" className="public-button" onClick={refuse}>Recusar</button>
             <button type="button" className="public-button" onClick={() => setOpen(true)}>Preferências</button>
           </div>
         </section>

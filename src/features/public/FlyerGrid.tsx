@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useId, useState } from 'react'
 import { CalendarDays, FileText, Layers } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { catalogConfigured, loadCatalog, mediaUrl } from './catalog-api'
 import type { CatalogFlyer } from './catalog-api'
 import { AdPlacements } from '../ads/AdPlacements'
@@ -48,9 +48,17 @@ function FlyerCover({ card, priority }: { card: CatalogFlyer; priority: boolean 
 function FlyerCard({ card, heading, showMarket, priority }: { card: CatalogFlyer; heading: 'h2' | 'h3'; showMarket: boolean; priority: boolean }) {
   const Heading = heading
   const titleId = useId()
+  const location = useLocation()
+  const navigate = useNavigate()
+  const href = `/${card.city_slug}/encarte/${card.slug}`
   return (
     <article className="public-card">
-      <Link className="public-card-link" aria-labelledby={titleId} to={`/${card.city_slug}/encarte/${card.slug}`}>
+      <Link className="public-card-link" aria-labelledby={titleId} to={href} onClick={event => {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
+          !window.matchMedia('(max-width: 767px), (pointer: coarse)').matches) return
+        event.preventDefault()
+        void navigate(href, { state: { quickFlyer: { background: location, card } } })
+      }}>
         <FlyerCover key={card.cover_id ?? card.id} card={card} priority={priority} />
         <Heading id={titleId} className="public-card-title">{card.title}</Heading>
       </Link>

@@ -9,8 +9,8 @@ import './reader.css'
 const clampZoom = (value: number) => Math.min(4, Math.max(0.5, value))
 type Point = { x: number; y: number }
 
-export default function FlyerReader({ files, title, closeTo }: {
-  files: PublicFlyerFile[]; title: string; closeTo: string
+export default function FlyerReader({ files, title, closeTo, quick = false }: {
+  files: PublicFlyerFile[]; title: string; closeTo: string; quick?: boolean
 }) {
   const navigate = useNavigate()
   const reader = useRef<HTMLElement>(null)
@@ -50,6 +50,7 @@ export default function FlyerReader({ files, title, closeTo }: {
   const label = `Página ${index + 1} de ${total}`
   const error = failed === key || pdf?.error
   const full = nativeFull || expanded
+  const nativeScroll = quick && fit === 'width' && zoom <= 1 && !full
   const markReady = useCallback(() => setReady(key), [key])
   const markError = useCallback(() => setFailed(key), [key])
   const markRatio = useCallback((value: number) => setRatio({ key, value }), [key])
@@ -107,7 +108,10 @@ export default function FlyerReader({ files, title, closeTo }: {
 
   useEffect(() => {
     function keyDown(event: KeyboardEvent) {
-      if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable], dialog[open]')) return
+      if (event.target instanceof HTMLElement) {
+        if (event.target.closest('input, textarea, select, [contenteditable]')) return
+        if (event.target.closest('dialog[open]') && !(quick && reader.current?.contains(event.target))) return
+      }
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
       if (event.key === 'Tab' && expanded) {
         const items = reader.current?.querySelectorAll<HTMLElement>('a[href],button:enabled,[tabindex="0"]')
@@ -118,6 +122,7 @@ export default function FlyerReader({ files, title, closeTo }: {
         return
       }
       if (event.key === 'Escape') {
+        if (quick && !full) return
         if (full) exitFull()
         else leave()
       } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
@@ -129,7 +134,7 @@ export default function FlyerReader({ files, title, closeTo }: {
     }
     document.addEventListener('keydown', keyDown)
     return () => document.removeEventListener('keydown', keyDown)
-  }, [changePage, changeZoom, expanded, exitFull, full, leave])
+  }, [changePage, changeZoom, expanded, exitFull, full, leave, quick])
 
   async function fullscreen() {
     if (full) { exitFull(); return }
@@ -160,8 +165,18 @@ export default function FlyerReader({ files, title, closeTo }: {
           { x: (after.x + other.x) / 2, y: (after.y + other.y) / 2 })
       }
     } else {
-      event.currentTarget.scrollLeft -= after.x - before.x
-      event.currentTarget.scrollTop -= after.y - before.y
+      const element = event.currentTarget
+      const previousTop = element.scrollTop
+      const movement = before.y - after.y
+      element.scrollLeft -= after.x - before.x
+      element.scrollTop += movement
+      if (!full && event.pointerType === 'touch') {
+        const unconsumed = movement - (element.scrollTop - previousTop)
+        if (Math.abs(unconsumed) >= 1) {
+          if (quick) element.closest('dialog')?.scrollBy(0, unconsumed)
+          else window.scrollBy(0, unconsumed)
+        }
+      }
     }
   }
   function pointerEnd(event: PointerEvent<HTMLDivElement>) {
@@ -180,7 +195,7 @@ export default function FlyerReader({ files, title, closeTo }: {
   return (
     <section ref={reader} className={`flyer-reader${expanded ? ' flyer-reader-expanded' : ''}`} aria-label={`Visualizador de ${title}`}>
       <div className="flyer-toolbar contrast-surface">
-        <Link to={closeTo} className="public-button">Fechar</Link>
+        {!quick && <Link to={closeTo} className="public-button">Fechar</Link>}
         <button type="button" className="public-button" onClick={() => changePage(-1)} disabled={index === 0}>Anterior</button>
         <span role="status" className="flyer-page-count">{label}</span>
         <button type="button" className="public-button" onClick={() => changePage(1)} disabled={index === total - 1}>Próxima</button>
@@ -202,8 +217,8 @@ export default function FlyerReader({ files, title, closeTo }: {
         <>
           {ready !== key && <progress className="flyer-progress" aria-label="Carregamento da página" max={100}
             value={pdf?.progress && pdf.progress < 100 ? pdf.progress : undefined} />}
-          <div className="flyer-viewport contrast-surface" ref={viewport} tabIndex={0} role="region" aria-label="Área de leitura"
-            onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd}
+          <div className={`flyer-viewport contrast-surface${nativeScroll ? ' flyer-viewport-native' : ''}`} ref={viewport} tabIndex={0} role="region" aria-label="Área de leitura"
+            onPointerDown={nativeScroll ? undefined : pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd}
             onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd}>
             <div key={key} ref={box} className="flyer-paper" style={{ width, aspectRatio: aspect }}>
               {thumbnail && ready !== key && <img crossOrigin="anonymous" className="flyer-placeholder" src={thumbnail} alt="" draggable={false} />}

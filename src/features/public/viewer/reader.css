@@ -32,6 +32,11 @@
   background: color-mix(in srgb, var(--public-ink) 88%, var(--public-paper));
 }
 .flyer-viewport:focus-visible { outline-offset: -3px; }
+.flyer-viewport-native {
+  height: auto;
+  overflow: visible;
+  touch-action: auto;
+}
 .flyer-paper { position: relative; margin-inline: auto; background: var(--public-paper); }
 .flyer-placeholder { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .flyer-paper canvas { position: relative; }

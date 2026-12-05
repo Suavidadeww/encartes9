@@ -205,8 +205,10 @@ test('offers a keyboard skip link and announces a failed catalog request', async
   await mockCatalog(page)
   await page.context().route(/https:\/\/encarte-test\.supabase\.co\/rest\/v1\/rpc\/flyer_catalog_page\?/, async route => route.abort())
   await page.goto('/')
+  const skip = page.getByRole('link', { name: 'Ir para o conteúdo' })
+  await expect(skip).toBeAttached()
   await page.keyboard.press('Tab')
-  await expect(page.getByRole('link', { name: 'Ir para o conteúdo' })).toBeFocused()
+  await expect(skip).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.locator('main')).toBeFocused()
   await expect(page.getByRole('alert')).toHaveText('Não foi possível carregar os encartes.')
@@ -261,6 +263,41 @@ test('reads supplied images progressively and supports keyboard, fit and fullscr
 
 test.describe('touch reader', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+
+  test('opens above the mobile catalog and scrolls when swiping on the flyer', async ({ page, context, browserName }) => {
+    test.skip(browserName !== 'chromium', 'Uses Chromium touch input')
+    await page.setViewportSize({ width: 390, height: 600 })
+    await mockCatalog(page, 'images')
+    await page.goto('/ponta-grossa')
+    await page.getByRole('button', { name: 'Fechar aviso de privacidade' }).click()
+    await page.reload()
+    await expect(page.getByRole('region', { name: 'Escolhas de privacidade' })).toHaveCount(0)
+    const footer = page.getByRole('navigation', { name: 'Informações do site' })
+    await expect(footer).toHaveCSS('display', 'grid')
+    const card = page.getByRole('link', { name: 'Feira Gigante' })
+    await card.scrollIntoViewIfNeeded()
+    const before = await page.evaluate(() => window.scrollY)
+    await card.click()
+    const dialog = page.getByRole('dialog', { name: /Feira Gigante/ })
+    await expect(dialog).toBeVisible()
+    const image = dialog.getByRole('img', { name: 'Página 1 de 3' })
+    await expect(image).toBeVisible()
+    const bounds = (await image.boundingBox())!
+    const x = Math.round(bounds.x + bounds.width / 2)
+    const y = Math.min(535, Math.round(bounds.y + 190))
+    const session = await context.newCDPSession(page)
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+    for (const distance of [30, 65, 100, 135]) {
+      await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - distance }] })
+    }
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await expect.poll(() => dialog.evaluate(element => element.scrollTop)).toBeGreaterThan(40)
+    await dialog.getByRole('button', { name: 'Fechar encarte' }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(page).toHaveURL(/\/ponta-grossa$/)
+    expect(await page.evaluate(() => window.scrollY)).toBe(before)
+    await session.detach()
+  })
 
   test('pinches to zoom and drags the enlarged image', async ({ page, context, browserName }) => {
     test.skip(browserName !== 'chromium', 'Uses Chromium touch input')

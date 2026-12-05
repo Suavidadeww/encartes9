@@ -2,7 +2,8 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { ArrowLeft, Globe, MapPin, Phone } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
-import { catalogConfigured, loadCommercialProfile, loadContact, loadFlyer, loadMarket } from './catalog-api'
+import { catalogConfigured, loadCommercialProfile, loadContact, loadFlyer, loadMarket, mediaUrl } from './catalog-api'
+import type { CatalogFlyer } from './catalog-api'
 import { phoneLink, readPage, validSlug, webLink } from './catalog-state'
 import { ErrorPanel, FlyerGrid, GridLoading } from './FlyerGrid'
 import { markReaderOpened } from '../../components/pwa/InstallPrompt'
@@ -95,7 +96,19 @@ export function MarketPage() {
   )
 }
 
-export function FlyerEntryPage() {
+function QuickCover({ card, today }: { card: CatalogFlyer; today: number }) {
+  return (
+    <div className="public-quick-cover">
+      <p role="status" className="sr-only">Carregando encarte…</p>
+      {card.cover_id && card.cover_width && card.cover_height && (card.thumbnail_480 || card.thumbnail_960) && Date.parse(card.valid_until) >= today && (
+        <img crossOrigin="anonymous" src={mediaUrl(card.cover_id, card.thumbnail_480 ? '480' : '960')} alt=""
+          width={card.cover_width} height={card.cover_height} decoding="async" />
+      )}
+    </div>
+  )
+}
+
+export function FlyerEntryPage({ preview }: { preview?: CatalogFlyer } = {}) {
   const offline = useOffline()
   const { cidade, slug } = useParams()
   const valid = validSlug(cidade) && validSlug(slug)
@@ -105,7 +118,7 @@ export function FlyerEntryPage() {
     queryFn: ({ signal }) => loadFlyer(cidade!, slug!, signal),
     enabled: catalogConfigured && valid, retry: false,
   })
-  usePageTitle(query.data?.record?.title ?? 'Encarte')
+  usePageTitle(query.data?.record?.title ?? 'Encarte', !preview)
   const deadline = query.data?.record ? Date.parse(query.data.record.valid_until) : null
   useEffect(() => {
     if (deadline === null || !Number.isFinite(deadline)) return
@@ -120,7 +133,7 @@ export function FlyerEntryPage() {
   if (offline && query.isError) return <OfflinePage />
   if (!valid) return <MissingPage />
   if (!catalogConfigured) return <MissingPage title="Catálogo indisponível" />
-  if (query.isPending) return <LoadingPage title="Encarte" />
+  if (query.isPending) return preview ? <QuickCover card={preview} today={today} /> : <LoadingPage title="Encarte" />
   if (query.isError) return <main id="conteudo" tabIndex={-1} className="public-content"><ErrorPanel text="Não foi possível abrir o encarte." retry={() => void query.refetch()} /></main>
   const item = query.data
   if (!item.record && item.market && validSlug(item.market)) return (
@@ -134,15 +147,15 @@ export function FlyerEntryPage() {
 
   const record = item.record
   return (
-    <main id="conteudo" tabIndex={-1} className="public-content">
-      <BackLink url={`/${record.city_slug}/mercado/${record.supermarket_slug}`} label={record.supermarket_name} />
+    <main id={preview ? undefined : 'conteudo'} tabIndex={-1} className={preview ? 'public-quick-content' : 'public-content'}>
+      {!preview && <BackLink url={`/${record.city_slug}/mercado/${record.supermarket_slug}`} label={record.supermarket_name} />}
       <PublicStats flyer={record.id} />
-      <h1 className="public-title mt-3">{record.title}</h1>
-      <p className="mt-2">Válido até <time dateTime={record.valid_until}>{formatDate.format(new Date(record.valid_until))}</time></p>
+      {!preview && <h1 className="public-title mt-3">{record.title}</h1>}
+      <p className={preview ? 'public-quick-date' : 'mt-2'}>Válido até <time dateTime={record.valid_until}>{formatDate.format(new Date(record.valid_until))}</time></p>
       {record.description && <p className="mt-3 max-w-prose whitespace-pre-wrap">{record.description}</p>}
       {item.files.length ? (
-        <Suspense fallback={<p role="status" className="mt-6">Carregando visualizador…</p>}>
-          <FlyerReader key={record.id} files={item.files} title={record.title} closeTo={`/${record.city_slug}/mercado/${record.supermarket_slug}`} />
+        <Suspense fallback={preview ? <QuickCover card={preview} today={today} /> : <p role="status" className="mt-6">Carregando visualizador…</p>}>
+          <FlyerReader key={record.id} files={item.files} title={record.title} quick={Boolean(preview)} closeTo={`/${record.city_slug}/mercado/${record.supermarket_slug}`} />
         </Suspense>
       ) : <p className="mt-6">O arquivo está indisponível.</p>}
     </main>

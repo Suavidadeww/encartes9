@@ -8,8 +8,15 @@
   background: var(--public-paper);
 }
 
-.ad-consent p { flex: 1 1 20rem; }
+.ad-consent-text { display: flex; align-items: flex-start; gap: .6rem; flex: 1 1 20rem; }
+.ad-consent-text p { flex: 1; }
+.ad-consent-close { display: grid; place-items: center; min-width: 2.75rem; min-height: 2.75rem; border-radius: .55rem; }
+.ad-consent-close:hover { background: var(--public-ice); }
 .ad-consent a { text-decoration: underline; text-underline-offset: .15em; }
+@media (max-width: 767px) {
+  .ad-consent { gap: .45rem; padding-block: .6rem; font-size: .875rem; }
+  .ad-consent .public-button { min-height: 2.75rem; }
+}
 
 .ad-placements {
   grid-column: 1 / -1;
