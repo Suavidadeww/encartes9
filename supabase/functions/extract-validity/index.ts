@@ -6,7 +6,7 @@ import { detectFlyerMime } from '../_shared/file-signature.ts'
 import { saoPauloDay } from '../_shared/validity.ts'
 import { tryValiditySlots } from '../_shared/validity-chain.ts'
 
-const payload = z.object({ images: z.array(providerImage).min(1).max(2) })
+const payload = z.object({ images: z.array(providerImage).min(1).max(2), needsValidity: z.boolean().default(true) })
 
 Deno.serve(endpoint(async request => {
   const { actor, scoped, service } = await requireAdmin(request)
@@ -27,6 +27,7 @@ Deno.serve(endpoint(async request => {
   const today = saoPauloDay()
   const maxDays = z.object({ max_validity_days: z.number() }).parse(settings.data).max_validity_days
 
+  let title: string | null = null
   const validity = await tryValiditySlots(slots, input.data.images, today, maxDays, {
     key: slot => providerSecret(service, slot.id),
     reserve: async slot => {
@@ -35,6 +36,6 @@ Deno.serve(endpoint(async request => {
     },
     read: readProvider,
     record: (slot, result) => recordProviderResult(service, slot, result),
-  })
-  return { validity }
+  }, value => { title ??= value }, input.data.needsValidity)
+  return { title, validity }
 }))

@@ -14,7 +14,7 @@ const start = saoPauloDay()
 const until = addDays(start, 5)
 const formatted = (day: string) => day.split('-').reverse().join('/')
 
-async function openFlyers(page: Page, original?: Buffer) {
+async function openFlyers(page: Page, original?: Buffer, suggestedTitle?: string) {
   let record: Record<string, unknown> | null = null
   let completed = false
   let receivedOriginal = false
@@ -71,7 +71,7 @@ async function openFlyers(page: Page, original?: Buffer) {
           completed = true
           return { thumbnailFailures: 0 }
         }
-        case 'extract-validity': return { validity: null }
+        case 'extract-validity': return { title: suggestedTitle, validity: null }
         default: return null
       }
     })()
@@ -101,6 +101,14 @@ test('preserves uploaded bytes, falls back to local OCR and publishes confirmed 
   await page.getByRole('button', { name: 'Publicar agora' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Confirmar' }).click()
   await expect(page.getByText('Encarte publicado.')).toBeVisible()
+})
+
+test('uses the generated title even when OCR already found the validity', async ({ page }) => {
+  const original = await sharp(Buffer.from(`<svg width="1100" height="380" xmlns="http://www.w3.org/2000/svg"><rect width="1100" height="380" fill="white"/><text x="35" y="90" font-size="55">OFERTAS DA SEMANA</text><text x="35" y="285" font-size="48">VALIDO DE ${formatted(start)} A ${formatted(until)}</text></svg>`)).png().toBuffer()
+  await openFlyers(page, original, 'Hortifruti da semana')
+  await page.getByLabel('Selecionar arquivos').setInputFiles({ name: 'encarte.png', mimeType: 'image/png', buffer: original })
+  await expect(page.getByRole('textbox', { name: 'Título' })).toHaveValue('Hortifruti da semana', { timeout: 20000 })
+  await expect(page.getByLabel('Válido até')).toHaveValue(until)
 })
 
 function pdfFixture() {

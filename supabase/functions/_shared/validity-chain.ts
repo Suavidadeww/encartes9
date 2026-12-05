@@ -10,6 +10,7 @@ type ProviderAttempt = {
 
 export async function tryValiditySlots(
   slots: Provider[], images: ProviderImage[], today: string, maxDays: number, adapter: ProviderAttempt,
+  onCover?: (title: string) => void, needsValidity = true,
 ) {
   for (const slot of slots) {
     const key = await adapter.key(slot)
@@ -19,6 +20,10 @@ export async function tryValiditySlots(
       const result = await adapter.read(slot, key, image, today)
       await adapter.record(slot, result)
       if (result.status !== 'ok') break
+      if (image === images[0] && result.title) {
+        onCover?.(result.title)
+        if (!needsValidity) return null
+      }
       if (result.value && validityInRange(result.value, today, maxDays)) return result.value
     }
   }

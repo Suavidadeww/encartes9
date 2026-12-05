@@ -6,7 +6,7 @@ import type { Suggestion } from './flyer-data'
 import { canvasBlob, imagePayload, readFlyerPdfText, renderFlyerPage } from './media'
 import type { PickedFile } from './media'
 
-const response = z.object({ validity: z.object({
+const response = z.object({ title: z.string().trim().min(4).max(52).nullish(), validity: z.object({
   valid_from: z.iso.date().nullable(), valid_until: z.iso.date().nullable(),
   confidence: z.number().min(0).max(1), evidence: z.string(),
 }).nullable() })
@@ -61,58 +61,70 @@ export async function extractFlyer(client: AdminSupabase, files: PickedFile[], m
     if (value && (!validity || value.confidence > validity.value.confidence)) validity = { source: 'ocr', value }
   }
   texts.forEach(collectValidity)
-  if (title && validity && validity.value.confidence >= 0.8) return { title, validity, text: texts.join('\n') }
+  const hasReliablePdfText = Boolean(title && validity && validity.value.confidence >= 0.8)
 
   const images: Blob[] = []
   try {
-    signal.throwIfAborted()
-    const [{ createWorker, OEM }, { default: workerPath }, { default: corePath }] = await Promise.all([
-      import('tesseract.js'),
-      import('tesseract.js/dist/worker.min.js?url'),
-      import('tesseract.js-core/tesseract-core-lstm.wasm.js?url'),
-    ])
-    signal.throwIfAborted()
-    const worker = await createWorker('por', OEM.LSTM_ONLY, {
-      workerPath, corePath, workerBlobURL: false, langPath: '/ocr', cacheMethod: 'none',
-    })
-    try {
-      for (const [index, { file, page }] of sources.entries()) {
-        signal.throwIfAborted()
-        if (index > 0 && validity && validity.value.confidence >= 0.8) break
-        const canvas = await renderFlyerPage(file.blob, file.mime, page, 1800)
-        if (!canvas) continue
-        const blob = await canvasBlob(canvas, 'image/jpeg', 0.78)
-        if (images.length < 2) images.push(blob.size <= 1_200_000 ? blob : await canvasBlob(canvas, 'image/jpeg', 0.45))
-        if (canvas.height >= 800) {
-          if (index === 0 && !title) {
-            const { data } = await worker.recognize(await pageSection(canvas, 0, 0.24))
-            texts.push(data.text)
-            title = titleFromCover(data.text)
-            collectValidity(data.text)
+    if (!hasReliablePdfText) {
+      signal.throwIfAborted()
+      const [{ createWorker, OEM }, { default: workerPath }, { default: corePath }] = await Promise.all([
+        import('tesseract.js'),
+        import('tesseract.js/dist/worker.min.js?url'),
+        import('tesseract.js-core/tesseract-core-lstm.wasm.js?url'),
+      ])
+      signal.throwIfAborted()
+      const worker = await createWorker('por', OEM.LSTM_ONLY, {
+        workerPath, corePath, workerBlobURL: false, langPath: '/ocr', cacheMethod: 'none',
+      })
+      try {
+        for (const [index, { file, page }] of sources.entries()) {
+          signal.throwIfAborted()
+          if (index > 0 && validity && validity.value.confidence >= 0.8) break
+          const canvas = await renderFlyerPage(file.blob, file.mime, page, 1800)
+          if (!canvas) continue
+          const blob = await canvasBlob(canvas, 'image/jpeg', 0.78)
+          if (images.length < 2) images.push(blob.size <= 1_200_000 ? blob : await canvasBlob(canvas, 'image/jpeg', 0.45))
+          if (canvas.height >= 800) {
+            if (index === 0 && !title) {
+              const { data } = await worker.recognize(await pageSection(canvas, 0, 0.24))
+              texts.push(data.text)
+              title = titleFromCover(data.text)
+              collectValidity(data.text)
+            }
+            if (!validity || validity.value.confidence < 0.8) {
+              signal.throwIfAborted()
+              const { data } = await worker.recognize(await pageSection(canvas, 0.74, 1))
+              texts.push(data.text)
+              collectValidity(data.text)
+            }
+            if (title && validity && validity.value.confidence >= 0.8) continue
           }
-          if (!validity || validity.value.confidence < 0.8) {
-            signal.throwIfAborted()
-            const { data } = await worker.recognize(await pageSection(canvas, 0.74, 1))
-            texts.push(data.text)
-            collectValidity(data.text)
-          }
-          if (title && validity && validity.value.confidence >= 0.8) continue
+          signal.throwIfAborted()
+          const { data } = await worker.recognize(blob)
+          texts.push(data.text)
+          if (index === 0 && !title) title = titleFromCover(data.text)
+          collectValidity(data.text)
         }
-        signal.throwIfAborted()
-        const { data } = await worker.recognize(blob)
-        texts.push(data.text)
-        if (index === 0 && !title) title = titleFromCover(data.text)
-        collectValidity(data.text)
-      }
-    } finally { await worker.terminate() }
+      } finally { await worker.terminate() }
+    }
   } catch {
     // Keep any results already found and let staff fill the remaining fields.
   }
 
-  if (!validity && images.length && !signal.aborted) {
+  if (!signal.aborted) {
     try {
-      const result = await edge(client, 'extract-validity', { images: await Promise.all(images.map(imagePayload)) }, response)
-      if (result.validity && validityInRange(result.validity, today, maxDays)) validity = { source: 'ai', value: result.validity }
+      if (!images.length) {
+        const cover = await renderFlyerPage(first.blob, first.mime, 1, 1400)
+        if (cover) images.push(await canvasBlob(cover, 'image/jpeg', 0.55))
+      }
+      if (images.length && !signal.aborted) {
+        const selected = validity ? images.slice(0, 1) : images
+        const result = await edge(client, 'extract-validity', {
+          images: await Promise.all(selected.map(imagePayload)), needsValidity: !validity,
+        }, response)
+        if (result.title) title = result.title
+        if (!validity && result.validity && validityInRange(result.validity, today, maxDays)) validity = { source: 'ai', value: result.validity }
+      }
     } catch {
       // Local suggestions and manual review remain available when the provider is unavailable.
     }
