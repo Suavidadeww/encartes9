@@ -20,6 +20,7 @@ set local role anon;
 do $$ begin
   if has_function_privilege('public.write_flyer(uuid,timestamptz,text,jsonb)', 'EXECUTE')
     or has_function_privilege('public.expired_flyer_batch(boolean)', 'EXECUTE')
+    or has_function_privilege('public.expired_flyer_batch(boolean,boolean)', 'EXECUTE')
     or has_function_privilege('public.ai_slot_key(uuid)', 'EXECUTE') then
     raise exception 'Anonymous users can call workflow functions';
   end if;
@@ -132,6 +133,10 @@ select id, city_id, title, 'Mercado teste', 'stage-five-dedup'
 from public.flyers where id = current_setting('encarte.test_flyer')::uuid;
 update public.flyers set valid_until = now() - interval '1 second'
 where id = current_setting('encarte.test_flyer')::uuid;
+insert into public.flyers (id, city_id, supermarket_id, category_id, title, slug, updated_at)
+select '40000000-0000-4000-8000-000000000099', city_id, supermarket_id, category_id,
+  'Rascunho preservado', 'rascunho-preservado', now() - interval '100 days'
+from public.flyers where id = current_setting('encarte.test_flyer')::uuid;
 
 set local role service_role;
 do $$
@@ -143,7 +148,10 @@ begin
   if exists (select 1 from public.public_flyers_v where id = target) then
     raise exception 'Expired flyer was publicly visible';
   end if;
-  select * into claim from public.expired_flyer_batch(true) where id = target;
+  if exists (select 1 from public.expired_flyer_batch(true, true) where id = '40000000-0000-4000-8000-000000000099') then
+    raise exception 'The expiration schedule would remove an abandoned draft';
+  end if;
+  select * into claim from public.expired_flyer_batch(true, true) where id = target;
   if not found or claim.token is not null or cardinality(claim.paths) <> 3 then
     raise exception 'Dry-run did not report the original paths and derivative';
   end if;

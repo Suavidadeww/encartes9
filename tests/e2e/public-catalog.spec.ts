@@ -39,7 +39,7 @@ test.beforeAll(async () => {
   }))
 })
 
-async function mockCatalog(page: Page, mode?: 'images' | 'pdf') {
+async function mockCatalog(page: Page, mode?: 'images' | 'pdf', media = assets) {
   await page.clock.setFixedTime(new Date(instant))
   await page.context().route('https://encarte-test.supabase.co/**', async route => {
     const request = route.request()
@@ -61,7 +61,7 @@ async function mockCatalog(page: Page, mode?: 'images' | 'pdf') {
         const selection = url.searchParams.get('target_category')
         const market = url.searchParams.get('target_market')
         const hasMatch = normalized('Max Atacadista').includes(term) && (!selection || selection === 'atacarejos') && (!market || market === 'max-atacadista')
-        data = hasMatch && city === 'ponta-grossa' ? assets.map((asset, index) => ({
+        data = hasMatch && city === 'ponta-grossa' ? media.map((asset, index) => ({
           id: flyerIds[index], slug: slugs[index], title: titles[index], valid_until: validity[index], city_slug: city,
           supermarket_slug: 'max-atacadista', supermarket_name: 'Max Atacadista', category_name: 'Atacarejos',
           page_count: index === 0 && !usingReferences ? 2 : 1, cover_id: fileIds[index], cover_mime_type: 'image/jpeg',
@@ -88,7 +88,7 @@ async function mockCatalog(page: Page, mode?: 'images' | 'pdf') {
         }
         data = (mode === 'images' ? [0, 1, 2] : [index]).map(position => ({
           id: fileIds[position], mime_type: 'image/jpeg', page_count: 1,
-          width: assets[position].width, height: assets[position].height, thumbnail_480: true, thumbnail_960: true,
+          width: media[position].width, height: media[position].height, thumbnail_480: true, thumbnail_960: true,
         }))
         break
       }
@@ -98,7 +98,7 @@ async function mockCatalog(page: Page, mode?: 'images' | 'pdf') {
         const index = fileIds.indexOf(url.searchParams.get('file') ?? '')
         if (index < 0) { await route.fulfill({ status: 404, headers }); return }
         const variant = url.searchParams.get('variant') ?? ''
-        const asset = assets[index]
+        const asset = media[index]
         const body = variant === 'original' ? asset.bytes : asset.thumbnails[variant]
         if (!body) { await route.fulfill({ status: 404, headers }); return }
         await route.fulfill({ headers, body, contentType: variant === 'original' ? 'image/jpeg' : 'image/webp' })
@@ -212,6 +212,41 @@ test('shows only covers on the home and opens a single page without a toolbar', 
   await expect(dialog.getByRole('img', { name: 'Página 1 de 1' })).toBeVisible()
   await expect(dialog.getByRole('button')).toHaveCount(1)
   await expect(dialog.getByRole('button', { name: 'Fechar encarte' })).toBeVisible()
+})
+
+test('aligns mixed cover formats and centers short flyers on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 })
+  async function imageAsset(width: number, height: number): Promise<Asset> {
+    const image = sharp({ create: { width, height, channels: 3, background: '#356653' } })
+    const [bytes, small, large] = await Promise.all([
+      image.clone().jpeg().toBuffer(), image.clone().resize(480).webp().toBuffer(), image.clone().resize(960).webp().toBuffer(),
+    ])
+    return { width, height, bytes, thumbnails: { 480: small, 960: large } }
+  }
+  const [wide, tall] = await Promise.all([imageAsset(960, 360), imageAsset(480, 1100)])
+  await mockCatalog(page, undefined, [wide, tall, assets[2]])
+  await page.goto('/ponta-grossa')
+  const frames = page.locator('.public-card-paper')
+  await expect(frames).toHaveCount(3)
+  const sizes = await frames.evaluateAll(items => items.map(item => item.getBoundingClientRect().height))
+  expect(sizes[0]).toBeCloseTo(sizes[1], 0)
+  expect(sizes[0]).toBeCloseTo(sizes[2], 0)
+  await page.getByRole('link', { name: 'Feira Gigante' }).click()
+  const dialog = page.getByRole('dialog')
+  const original = dialog.getByRole('img', { name: 'Página 1 de 1' })
+  await expect(original).toBeVisible()
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 700 })
+    await expect.poll(async () => {
+      const rect = await original.boundingBox()
+      return rect ? Math.abs(rect.y + rect.height / 2 - 350) : Infinity
+    }).toBeLessThan(2)
+  }
+  await dialog.getByRole('button', { name: 'Fechar encarte' }).click()
+  await page.getByRole('link', { name: 'Natal Max Semanal' }).click()
+  await expect(dialog.getByRole('img', { name: 'Página 1 de 1' })).toBeVisible()
+  const tallLayout = await dialog.evaluate(element => ({ scroll: element.scrollHeight, height: element.clientHeight }))
+  expect(tallLayout.scroll).toBeGreaterThan(tallLayout.height)
 })
 
 test('offers a keyboard skip link and announces a failed catalog request', async ({ page }) => {

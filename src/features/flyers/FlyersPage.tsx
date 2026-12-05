@@ -34,9 +34,7 @@ export function FlyersPage({ client, scope }: { client: AdminSupabase; scope: st
     retry: false,
     gcTime: 0,
   })
-  const hasMarkets = choices.data?.options.markets.some(market => !market.deleted_at)
-  const hasCategories = choices.data?.options.categories.some(category => category.active && !category.deleted_at)
-  const requirementsMet = hasMarkets && hasCategories
+  const hasMarkets = choices.data?.options.markets.some(market => market.active && !market.deleted_at)
   const adding = parameters.has('novo')
   const total = flyers.data?.total ?? 0
   const [now] = useState(Date.now)
@@ -63,11 +61,10 @@ export function FlyersPage({ client, scope }: { client: AdminSupabase; scope: st
           setParameters(next)
         }}>Novo encarte</button>
       </div>
-      {choices.isSuccess && !requirementsMet && (
+      {choices.isSuccess && !hasMarkets && (
         <section className="mt-4 grid gap-2 rounded-panel bg-ice p-4" aria-labelledby="flyer-setup">
           <h2 id="flyer-setup" className="font-semibold">Prepare o catálogo para adicionar encartes</h2>
           <div className="flex flex-wrap gap-3 text-sm font-semibold underline underline-offset-4">
-            {!hasCategories && <Link to="/admin/categorias">Cadastrar categoria</Link>}
             {!hasMarkets && <Link to="/admin/supermercados">Cadastrar supermercado</Link>}
           </div>
         </section>

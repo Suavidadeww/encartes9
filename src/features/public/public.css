@@ -241,9 +241,17 @@ html, body {
 .public-card:hover {
   box-shadow: var(--public-soft-shadow);
 }
-.public-card-cover-only,
-.public-card-cover-only .public-card-paper { padding: 0; border: 0; background: transparent; }
-.public-card-cover-only .public-card-paper img { border-radius: var(--public-radius); }
+.public-card-cover-only { padding: 0; border: 0; background: transparent; }
+.public-card-cover-only .public-card-paper {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  aspect-ratio: 4 / 5;
+  place-items: center;
+  overflow: hidden;
+  padding: 0;
+  border-radius: var(--public-radius);
+}
+.public-card-cover-only .public-card-paper img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .public-filter-toggle { display: flex; justify-content: flex-end; padding-block: .25rem; }
 #catalog-filters[hidden] { display: none; }
 .public-card-link {
@@ -438,6 +446,7 @@ html, body {
   background: var(--public-ink);
   color: var(--public-paper);
 }
+.public-quick-flyer[open] { display: flex; flex-direction: column; }
 body:has(.public-quick-flyer[open]) { overflow: hidden; }
 .public-quick-flyer .public-title { color: var(--public-paper); }
 .public-quick-flyer .public-message { color: var(--public-ink); }
@@ -455,7 +464,11 @@ body:has(.public-quick-flyer[open]) { overflow: hidden; }
   color: var(--public-paper);
   --focus-outline: var(--public-accent);
 }
-.public-quick-content, .public-quick-cover { max-width: 60rem; margin-inline: auto; }
+.public-quick-flyer > :is(main, .public-quick-cover) {
+  flex: none;
+  width: min(100%, 60rem);
+  margin: auto;
+}
 .public-quick-content .flyer-reader { margin: 0; border: 0; border-radius: 0; background: transparent; }
 .public-quick-content > p { padding: 1rem var(--public-gutter); }
 .public-quick-cover img { display: block; width: 100%; height: auto; }

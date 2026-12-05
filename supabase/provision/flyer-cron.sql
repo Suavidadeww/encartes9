@@ -13,24 +13,13 @@ $$;
 
 select cron.schedule('encarte-publish-due', '* * * * *', 'select app_private.publish_due_flyers()');
 
-select cron.schedule('encarte-purge-expired', '7 * * * *', $job$
+select cron.schedule('encarte-purge-expired', '*/5 * * * *', $job$
   select net.http_post(
     url := rtrim((select decrypted_secret from vault.decrypted_secrets where name = 'encarte_project_url'), '/') ||
       '/functions/v1/purge-expired-flyers',
     headers := jsonb_build_object('Content-Type', 'application/json', 'x-encarte-job-secret',
       (select decrypted_secret from vault.decrypted_secrets where name = 'encarte_purge_secret')),
-    body := '{"mode":"expired"}'::jsonb,
-    timeout_milliseconds := 60000
-  );
-$job$);
-
-select cron.schedule('encarte-purge-orphans', '37 6 * * 0', $job$
-  select net.http_post(
-    url := rtrim((select decrypted_secret from vault.decrypted_secrets where name = 'encarte_project_url'), '/') ||
-      '/functions/v1/purge-expired-flyers',
-    headers := jsonb_build_object('Content-Type', 'application/json', 'x-encarte-job-secret',
-      (select decrypted_secret from vault.decrypted_secrets where name = 'encarte_purge_secret')),
-    body := '{"mode":"orphans"}'::jsonb,
+    body := '{"mode":"expired","expiredOnly":true}'::jsonb,
     timeout_milliseconds := 60000
   );
 $job$);

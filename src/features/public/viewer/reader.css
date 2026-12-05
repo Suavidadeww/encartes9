@@ -33,6 +33,7 @@
 }
 .flyer-viewport:focus-visible { outline-offset: -3px; }
 .flyer-viewport-native {
+  min-height: 0;
   height: auto;
   padding: 0;
   overflow: visible;
@@ -57,7 +58,7 @@
 }
 .flyer-quick-pagination button { display: grid; min-width: 2.75rem; min-height: 2.75rem; place-items: center; border-radius: 999px; }
 .flyer-quick-pagination button:disabled { opacity: .5; }
-.flyer-reader:has(.flyer-quick-pagination) { padding-block-end: calc(3.3rem + env(safe-area-inset-bottom)); }
+.flyer-reader:has(.flyer-quick-pagination) { padding-block: calc(3.3rem + env(safe-area-inset-bottom)); }
 .flyer-paper { position: relative; margin-inline: auto; background: var(--public-paper); }
 .flyer-placeholder { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .flyer-paper canvas { position: relative; }

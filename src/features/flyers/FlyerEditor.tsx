@@ -22,20 +22,6 @@ import { FlyerFiles, FlyerPreview } from './FlyerFiles'
 
 type Choices = CatalogOptions & { markets: Awaited<ReturnType<typeof loadMarketOptions>> }
 const emptyDates: Dates = { start: '', end: '', source: 'manual', confidence: null, evidence: null }
-const createCategory = 'auto-category'
-const themes: [RegExp, string][] = [
-  [/\b(natal|natalin[oa]s?|panetones?|ceia)\b/, 'Natal'],
-  [/\b(hortifruti|flv|frutas?|verduras?|legumes?)\b/, 'Hortifrúti'],
-  [/\b(acougue|churrasco|carnes?)\b/, 'Açougue'],
-  [/\b(padaria|paes|bolos?)\b/, 'Padaria'],
-  [/\b(bebidas?|cervejas?|vinhos?)\b/, 'Bebidas'],
-]
-
-function themedCategory(title: string, filename: string) {
-  const text = toSlug(`${title} ${filename}`).replace(/-/g, ' ')
-  return themes.find(([pattern]) => pattern.test(text))?.[1]
-}
-
 function findMarket(choices: Choices, filename: string, text: string, brand?: string, cityName?: string) {
   const words = `-${toSlug(`${filename} ${text}`)}-`
   const brandSlug = toSlug(brand ?? '')
@@ -52,20 +38,9 @@ function findMarket(choices: Choices, filename: string, text: string, brand?: st
   return (byCity.length === 1 ? byCity[0] : matches.length === 1 ? matches[0] : active.length === 1 ? active[0] : undefined)?.id ?? ''
 }
 
-async function ensureCategory(client: AdminSupabase, name: string) {
-  const slug = toSlug(name)
-  const inserted = await client.from('categories').insert({ name, slug, active: true }).select('id').single()
-  if (!inserted.error) return inserted.data.id
-  if (inserted.error.code !== '23505') throw inserted.error
-  const existing = await client.from('categories').select('id').eq('slug', slug).eq('active', true).is('deleted_at', null).maybeSingle()
-  if (existing.data) return existing.data.id
-  throw new Error('Já existe uma categoria arquivada ou desativada com esse nome. Selecione uma categoria ativa.')
-}
-
 function defaultCategory(choices: Choices, marketId: string) {
-  const active = choices.categories.filter(category => category.active && !category.deleted_at)
   const marketCategory = choices.markets.find(market => market.id === marketId)?.category_id
-  return active.find(category => category.id === marketCategory)?.id ?? (active.length === 1 ? active[0].id : '')
+  return choices.categories.find(category => category.id === marketCategory && category.active && !category.deleted_at)?.id ?? ''
 }
 
 function initialFields(flyer: Flyer | null, choices: Choices): Fields {
@@ -113,7 +88,6 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
   const navigate = useNavigate()
   const [record, setRecord] = useState(initial)
   const [fields, setFields] = useState(() => initialFields(initial, choices))
-  const [categoryName, setCategoryName] = useState<string>()
   const [dates, setDates] = useState(() => initialDates(initial))
   const [picked, setPicked] = useState<PickedFile[]>([])
   const [preview, setPreview] = useState<PickedFile | FlyerFile>()
@@ -127,7 +101,6 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
   const datesEdited = useRef(Boolean(initial?.valid_from || initial?.valid_until))
   const titleEdited = useRef(Boolean(initial))
   const marketEdited = useRef(Boolean(initial))
-  const categoryEdited = useRef(Boolean(initial))
   const analysis = useRef<AbortController>()
   const endInput = useRef<HTMLInputElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
@@ -144,13 +117,11 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
   const [openedAt] = useState(Date.now)
   const expired = Boolean(record?.valid_until && Date.parse(record.valid_until) < openedAt)
   const locked = Boolean(record?.purge_token)
-  const defaultValidity = !limits.require_manual_dates && !dates.end
   const canPublish = Boolean(record && stored.length && !picked.length && !locked)
   const today = saoPauloDay()
   const needsSchedule = dates.start > today
   const pastValidity = Boolean(dates.end && dates.end < today)
   const missingMarket = !choices.markets.some(item => item.active && !item.deleted_at)
-  const missingCategory = !choices.categories.some(item => item.active && !item.deleted_at)
   const quickPublish = Boolean(picked.length && record?.status !== 'published' && !pastValidity)
 
   async function readDocument(source: PickedFile[], fill: boolean) {
@@ -169,15 +140,11 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
         const title = result.title || titleFromFilename(source[0].name) || 'Encarte de ofertas'
         const retainTitle = titleEdited.current
         const retainMarket = marketEdited.current
-        const retainCategory = categoryEdited.current
-        const theme = themedCategory(title, source[0].name)
-        const existingTheme = choices.categories.find(item => item.active && !item.deleted_at && theme && toSlug(item.name) === toSlug(theme))
-        if (!retainCategory) setCategoryName(theme)
         setFields(previous => ({
           ...previous,
           title: retainTitle ? previous.title : title,
           market: retainMarket ? previous.market : detectedMarket,
-          category: retainCategory ? previous.category : existingTheme?.id ?? (theme ? createCategory : defaultCategory(choices, retainMarket ? previous.market : detectedMarket)),
+          category: record ? previous.category : defaultCategory(choices, retainMarket ? previous.market : detectedMarket),
         }))
       }
       setSuggestion(result.validity)
@@ -193,7 +160,7 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
   function selectDocuments(next: PickedFile[]) {
     setPicked(next)
     if (!record) {
-      if (!titleEdited.current) setFields(previous => ({ ...previous, title: next.length ? titleFromFilename(next[0].name) : '' }))
+      if (!titleEdited.current) setFields(previous => ({ ...previous, title: next.length ? titleFromFilename(next[0].name) || 'Encarte de ofertas' : '' }))
       if (!datesEdited.current) setDates(emptyDates)
     }
     if (next.length) { void readDocument(next, !record || record.status === 'draft'); return }
@@ -219,8 +186,8 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
     const releasing = operation === 'publish' || operation === 'schedule'
     const sendAndRelease = releasing && sending.length > 0
     const slugPart = toSlug(fields.title).slice(0, 129).replace(/-$/, '') || 'encarte'
-    const payload = { ...fields, slug: fields.slug.trim() || (dates.end ? `${slugPart}-${dates.end}` : slugPart) }
-    if (releasing && (limits.require_manual_dates && !dates.end || operation === 'schedule' && !dates.start)) {
+    const payload = { ...fields, title: fields.title.trim() || 'Encarte de ofertas', slug: fields.slug.trim() || (dates.end ? `${slugPart}-${dates.end}` : slugPart) }
+    if (releasing && (!dates.end || operation === 'schedule' && !dates.start)) {
       setError('Preencha as datas de validade antes de continuar.')
       return
     }
@@ -229,13 +196,12 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
       setError('Confira a data de início, a de término e a duração máxima.')
       return
     }
+    if ((operation === 'save' || releasing) && !payload.category) {
+      setError('O supermercado precisa ter um cadastro ativo antes de receber encartes.')
+      return
+    }
     setError(''); setMessage(''); setBusy(true)
     try {
-      if ((operation === 'save' || releasing) && payload.category === createCategory && categoryName) {
-        payload.category = await ensureCategory(client, categoryName)
-        onRefreshChoices()
-        void cache.invalidateQueries({ queryKey: ['public-categories'] })
-      }
       let updated = await saveFlyer(client, record, sendAndRelease ? 'save' : operation, payload, dates)
       setRecord(updated)
       if (operation === 'archive') { onChange(); onClose(); return }
@@ -372,29 +338,22 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
         <fieldset disabled={busy || locked} className="min-w-0 rounded-panel border border-ink/15 p-4 sm:p-5">
           <legend className="px-2 text-lg font-bold">Confira os dados</legend>
           {readMessage && <p role="status" className="mb-4 rounded-lg bg-ice p-3 text-sm">{readMessage}</p>}
-          {!record && (missingMarket || (missingCategory && fields.category !== createCategory)) && (
+          {!record && missingMarket && (
             <div className="mb-4 space-y-2 rounded-lg bg-ice p-3 text-sm">
-              <p>Para salvar, complete o catálogo. Você pode continuar a leitura do arquivo nesta aba.</p>
+              <p>Cadastre um supermercado para salvar o encarte. Você pode manter o arquivo nesta aba.</p>
               <div className="flex flex-wrap gap-2">
-                {missingCategory && <Link target="_blank" rel="noopener" className={`${secondaryButton} inline-flex items-center`} to="/admin/categorias">Cadastrar categoria <span className="sr-only">(nova aba)</span></Link>}
                 {missingMarket && <Link target="_blank" rel="noopener" className={`${secondaryButton} inline-flex items-center`} to="/admin/supermercados">Cadastrar supermercado <span className="sr-only">(nova aba)</span></Link>}
                 <button type="button" className={secondaryButton} onClick={onRefreshChoices}>Atualizar opções</button>
               </div>
             </div>
           )}
           <div className="grid gap-4 sm:grid-cols-2">
-            <label className="grid min-w-0 gap-1 text-sm font-semibold sm:col-span-2">Título
-              <input className={inputClass} value={fields.title} maxLength={160} required onChange={event => {
-                titleEdited.current = true
-                setFields({ ...fields, title: event.target.value })
-              }} />
-            </label>
-            <label className="grid min-w-0 gap-1 text-sm font-semibold">Supermercado
+            <label className="grid min-w-0 gap-1 text-sm font-semibold sm:col-span-2">Supermercado
               <select className={inputClass} value={fields.market} required disabled={Boolean(record)}
                 onChange={event => {
                   const market = event.target.value
                   marketEdited.current = true
-                  setFields({ ...fields, market, category: categoryEdited.current || categoryName ? fields.category : defaultCategory(choices, market) })
+                  setFields({ ...fields, market, category: defaultCategory(choices, market) })
                 }}>
                 <option value="">Selecione</option>
                 {choices.markets.filter(item => (item.active && !item.deleted_at) || item.id === fields.market).map(item => {
@@ -403,27 +362,14 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
                 })}
               </select>
             </label>
-            <label className="grid min-w-0 gap-1 text-sm font-semibold">Categoria
-              <select className={inputClass} value={fields.category} required onChange={event => {
-                categoryEdited.current = true
-                setFields({ ...fields, category: event.target.value })
-              }}>
-                <option value="">Selecione</option>
-                {categoryName && (fields.category === createCategory || !choices.categories.some(item => item.active && !item.deleted_at && toSlug(item.name) === toSlug(categoryName))) &&
-                  <option value={createCategory}>Criar categoria {categoryName}</option>}
-                {choices.categories.filter(item => (item.active && !item.deleted_at) || item.id === fields.category)
-                  .map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </select>
-            </label>
-            <label className="grid min-w-0 gap-1 text-sm font-semibold">Data de início
+            <label className="grid min-w-0 gap-1 text-sm font-semibold">Disponível a partir de
               <input className={inputClass} type="date" value={dates.start} onChange={e => editDates('start', e.target.value)} />
             </label>
-            <label className="grid min-w-0 gap-1 text-sm font-semibold">Válido até
+            <label className="grid min-w-0 gap-1 text-sm font-semibold">Disponível até
               <input className={inputClass} ref={endInput} type="date" value={dates.end} onChange={e => editDates('end', e.target.value)} />
             </label>
           </div>
           {(expired || pastValidity) && <p className="mt-3 text-sm text-amber-900">O encarte está vencido.</p>}
-          {defaultValidity && record && !reading && <p className="mt-3 text-sm text-muted">Sem término informado, a publicação pode usar a validade padrão de até {Math.min(limits.default_validity_days, limits.max_validity_days)} dias.</p>}
           {dates.confidence !== null && (
             <p className="mt-3 break-words text-sm text-muted">{dates.source === 'ai' ? 'IA' : 'OCR local'} · {Math.round(dates.confidence * 100)}%{dates.evidence ? ` · ${dates.evidence}` : ''}</p>
           )}
@@ -436,6 +382,12 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
           <details className="mt-4 border-t border-ink/10 pt-3">
             <summary className="min-h-8 cursor-pointer text-sm font-semibold">Detalhes opcionais</summary>
             <div className="mt-3 grid gap-4">
+              <label className="grid min-w-0 gap-1 text-sm font-semibold">Título
+                <input className={inputClass} value={fields.title} maxLength={160} onChange={event => {
+                  titleEdited.current = true
+                  setFields({ ...fields, title: event.target.value })
+                }} />
+              </label>
               <label className="grid min-w-0 gap-1 text-sm font-semibold">Endereço na URL
                 <input className={inputClass} value={fields.slug} maxLength={140} readOnly={Boolean(record && record.status !== 'draft')}
                   placeholder="Gerado automaticamente" onChange={e => setFields({ ...fields, slug: e.target.value })} />

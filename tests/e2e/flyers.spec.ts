@@ -7,7 +7,6 @@ import { mockSupabase, submitLogin } from './admin-session'
 const marketId = '30000000-0000-4000-8000-000000000051'
 const cityId = '10000000-0000-4000-8000-000000000051'
 const categoryId = '20000000-0000-4000-8000-000000000051'
-const seasonalId = '20000000-0000-4000-8000-000000000052'
 const flyerId = '40000000-0000-4000-8000-000000000051'
 const fileId = '50000000-0000-4000-8000-000000000051'
 const batchId = '60000000-0000-4000-8000-000000000051'
@@ -19,7 +18,6 @@ async function openFlyers(page: Page, original?: Buffer, suggestedTitle?: string
   let record: Record<string, unknown> | null = null
   let completed = false
   let receivedOriginal = false
-  let seasonal = false
   await mockSupabase(page, 'owner')
   await page.route(/https:\/\/encarte-test\.supabase\.co\/(?:rest\/v1\/(?!rpc\/current_admin_role)|storage\/v1\/object|functions\/v1\/)/, async route => {
     const request = route.request()
@@ -42,15 +40,9 @@ async function openFlyers(page: Page, original?: Buffer, suggestedTitle?: string
         case 'flyer_limits':
           return { image_mb: 15, pdf_mb: 50, max_pages: 40, max_validity_days: 45, default_validity_days: 7, require_manual_dates: false }
         case 'cities': return [{ id: cityId, name: 'São José', slug: 'sao-jose', active: true, state: 'SP', deleted_at: null }]
-        case 'categories': {
-          if (request.method() === 'POST') {
-            expect(request.postDataJSON()).toMatchObject({ slug: 'hortifruti' })
-            seasonal = true
-            return { id: seasonalId }
-          }
-          return [{ id: categoryId, name: 'Mercados', active: true, deleted_at: null },
-            ...(seasonal ? [{ id: seasonalId, name: 'Hortifrúti', slug: 'hortifruti', active: true, deleted_at: null }] : [])]
-        }
+        case 'categories':
+          expect(request.method()).toBe('GET')
+          return [{ id: categoryId, name: 'Mercados', active: true, deleted_at: null }]
         case 'supermarkets': return [{ id: marketId, city_id: cityId, category_id: categoryId, name: 'Mercado teste', slug: 'mercado-teste', active: true, deleted_at: null },
           ...(suggestedTitle ? [{ id: '30000000-0000-4000-8000-000000000052', city_id: cityId, category_id: categoryId,
             name: 'Outro mercado', slug: 'outro-mercado', active: true, deleted_at: null }] : [])]
@@ -62,6 +54,7 @@ async function openFlyers(page: Page, original?: Buffer, suggestedTitle?: string
             width: 1100, height: 400, page_count: 1, sort_order: 0, thumb_paths: { 480: 'flyers/thumb480.webp', 960: 'flyers/thumb960.webp' } }] : []
         case 'write_flyer': {
           const input = request.postDataJSON()
+          expect(input.fields).toMatchObject({ category_id: categoryId, supermarket_id: marketId })
           record = {
             id: flyerId, city_id: cityId, supermarket_id: marketId, category_id: input.fields.category_id,
             title: input.fields.title, slug: input.fields.slug, description: null,
@@ -101,11 +94,12 @@ test('preserves uploaded bytes, falls back to local OCR and publishes confirmed 
   const uploaded = await openFlyers(page, original)
   await page.locator('input[type=file]').setInputFiles({ name: 'encarte.png', mimeType: 'image/png', buffer: original })
   await expect(page.getByText('encarte.png')).toBeVisible()
+  await page.getByText('Detalhes opcionais').click()
   await expect(page.getByRole('textbox', { name: 'Título' })).toHaveValue('FEIRA DE DEZEMBRO', { timeout: 20000 })
-  await expect(page.getByLabel('Data de início')).toHaveValue(start)
-  await expect(page.getByLabel('Válido até')).toHaveValue(until)
+  await expect(page.getByLabel('Disponível a partir de')).toHaveValue(start)
+  await expect(page.getByLabel('Disponível até')).toHaveValue(until)
   await expect(page.getByRole('combobox', { name: 'Supermercado' })).toHaveValue(marketId)
-  await expect(page.getByRole('combobox', { name: 'Categoria' })).toHaveValue(categoryId)
+  await expect(page.getByRole('combobox', { name: 'Categoria' })).toHaveCount(0)
   await expect(page.getByText(/OCR local ·/)).toBeVisible()
   await page.getByRole('button', { name: 'Salvar encarte' }).click()
   await expect(page.getByText('Originais e miniaturas salvos.')).toBeVisible()
@@ -115,14 +109,15 @@ test('preserves uploaded bytes, falls back to local OCR and publishes confirmed 
   await expect(page.getByText('Encarte publicado.')).toBeVisible()
 })
 
-test('uses the generated title, creates the category and opens the market after publishing', async ({ page }) => {
+test('uses the market category internally and opens the market after publishing', async ({ page }) => {
   const original = await sharp(Buffer.from(`<svg width="1100" height="380" xmlns="http://www.w3.org/2000/svg"><rect width="1100" height="380" fill="white"/><text x="35" y="90" font-size="55">OFERTAS DA SEMANA</text><text x="35" y="285" font-size="48">VALIDO DE ${formatted(start)} A ${formatted(until)}</text></svg>`)).png().toBuffer()
   await openFlyers(page, original, 'Hortifruti da semana')
   await page.getByLabel('Selecionar arquivos').setInputFiles({ name: 'encarte.png', mimeType: 'image/png', buffer: original })
+  await page.getByText('Detalhes opcionais').click()
   await expect(page.getByRole('textbox', { name: 'Título' })).toHaveValue('Hortifruti da semana', { timeout: 20000 })
-  await expect(page.getByLabel('Válido até')).toHaveValue(until)
+  await expect(page.getByLabel('Disponível até')).toHaveValue(until)
   await expect(page.getByRole('combobox', { name: 'Supermercado' })).toHaveValue(marketId)
-  await expect(page.getByRole('combobox', { name: 'Categoria' })).toHaveValue('auto-category')
+  await expect(page.getByRole('combobox', { name: 'Categoria' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Enviar, publicar e ver supermercado' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Confirmar' }).click()
   await expect(page).toHaveURL(/\/sao-jose\/mercado\/mercado-teste$/)

@@ -2,7 +2,11 @@ import { timingSafeEqual } from 'node:crypto'
 import { z } from 'npm:zod@4.6.7'
 import { endpoint, readJson, RequestError, serviceClient } from '../_shared/http.ts'
 
-const bodySchema = z.object({ mode: z.enum(['expired', 'orphans']).default('expired'), dryRun: z.boolean().default(false) })
+const bodySchema = z.object({
+  mode: z.enum(['expired', 'orphans']).default('expired'),
+  dryRun: z.boolean().default(false),
+  expiredOnly: z.boolean().default(false),
+})
 const batchSchema = z.array(z.object({ id: z.uuid(), token: z.uuid().nullable(), paths: z.array(z.string()) }))
 const encoder = new TextEncoder()
 
@@ -41,7 +45,7 @@ Deno.serve(endpoint(async request => {
     return { removed }
   }
 
-  const { data, error } = await service.rpc('expired_flyer_batch', { dry_run: dryRun })
+  const { data, error } = await service.rpc('expired_flyer_batch', { dry_run: dryRun, expired_only: input.data.expiredOnly })
   if (error) throw new RequestError(503, 'Não foi possível iniciar a purga.')
   const batch = batchSchema.parse(data)
   if (dryRun) return { dryRun, candidates: batch.length }
