@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, MapPin } from 'lucide-react'
+import { ChevronDown, MapPin, X } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import type { Location } from 'react-router-dom'
@@ -124,10 +124,7 @@ function QuickFlyer({ card }: { card: CatalogFlyer }) {
   }, [])
   return (
     <dialog ref={dialog} className="public-quick-flyer" aria-label={`Encarte: ${card.title}`} onCancel={event => { event.preventDefault(); close() }}>
-      <div className="public-quick-bar contrast-surface">
-        <span>{card.title}</span>
-        <button type="button" className="public-button" onClick={close}>Fechar encarte</button>
-      </div>
+      <button type="button" className="public-quick-close" aria-label="Fechar encarte" onClick={close}><X aria-hidden="true" size={23} /></button>
       <FlyerEntryPage preview={card} />
     </dialog>
   )

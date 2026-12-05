@@ -32,6 +32,8 @@ export function CatalogHome({ city }: { city: City }) {
   const [draft, setDraft] = useState({ text: urlTerm, basedOn: urlTerm })
   const input = useRef<HTMLInputElement>(null)
   const hasFocusShortcut = params.get('focus') === 'search'
+  const [filterOpen, setFilterOpen] = useState(Boolean(urlTerm || category))
+  const filtersVisible = filterOpen || hasFocusShortcut
   const text = draft.basedOn === urlTerm ? draft.text : urlTerm
   const term = readTerm(text)
   const categories = useQuery({
@@ -60,7 +62,14 @@ export function CatalogHome({ city }: { city: City }) {
   const chips = [{ slug: '', name: 'Todos' }, ...categories.data ?? []]
   return (
     <main id="conteudo" tabIndex={-1}>
-      <section className="contrast-surface" aria-label="Pesquisa de encartes">
+      <div className="public-container public-filter-toggle">
+        <button type="button" className="public-icon-button" aria-label="Busca e categorias" aria-controls="catalog-filters"
+          aria-expanded={filtersVisible} onClick={() => {
+            if (hasFocusShortcut) setParams(current => updateParams(current, { focus: '' }), { replace: true })
+            setFilterOpen(!filtersVisible)
+          }}><Search aria-hidden="true" size={21} /></button>
+      </div>
+      <section id="catalog-filters" hidden={!filtersVisible} className="contrast-surface" aria-label="Pesquisa de encartes">
         <div className="public-container public-search-inner">
           <form role="search" onSubmit={event => {
             event.preventDefault()
@@ -86,16 +95,13 @@ export function CatalogHome({ city }: { city: City }) {
             {categories.isPending && <span role="status" className="sr-only">Carregando categorias…</span>}
             {categories.isError && <button type="button" className="public-button" onClick={() => void categories.refetch()}>Recarregar categorias</button>}
           </nav>
-          <AdPlacements position="after_categories" />
         </div>
       </section>
 
       <section className="public-container public-list-section" aria-labelledby="catalog-title">
-        <div className="public-list-heading">
-          <h1 className="public-title" id="catalog-title">Encartes disponíveis</h1>
-          <p className="public-place">{city.name}, {city.state}</p>
-        </div>
+        <h1 className="sr-only" id="catalog-title">Encartes disponíveis</h1>
         <FlyerGrid city={city.slug} term={urlTerm} category={category} page={page} params={params} pathname={pathname} onClear={() => clear(true)} />
+        <AdPlacements position="after_categories" />
       </section>
     </main>
   )

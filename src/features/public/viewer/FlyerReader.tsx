@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { mediaUrl } from '../catalog-api'
 import type { PublicFlyerFile } from '../catalog-api'
 import { PdfPage, usePdfDocument } from './PdfPage'
@@ -45,12 +46,12 @@ export default function FlyerReader({ files, title, closeTo, quick = false }: {
   const isPdf = file.mime_type === 'application/pdf'
   const pdf = usePdfDocument(isPdf ? url : null, attempt)
   const aspect = ratio?.key === key ? ratio.value : file.width / file.height
-  const available = Math.max(1, bounds.width - 24)
+  const full = nativeFull || expanded
+  const nativeScroll = quick && fit === 'width' && zoom <= 1 && !full
+  const available = Math.max(1, bounds.width - (nativeScroll ? 0 : 24))
   const width = Math.max(1, Math.round((fit === 'height' ? Math.min(available, Math.max(1, bounds.height - 24) * aspect) : available) * zoom))
   const label = `Página ${index + 1} de ${total}`
   const error = failed === key || pdf?.error
-  const full = nativeFull || expanded
-  const nativeScroll = quick && fit === 'width' && zoom <= 1 && !full
   const markReady = useCallback(() => setReady(key), [key])
   const markError = useCallback(() => setFailed(key), [key])
   const markRatio = useCallback((value: number) => setRatio({ key, value }), [key])
@@ -72,7 +73,8 @@ export default function FlyerReader({ files, title, closeTo, quick = false }: {
   const changePage = useCallback((movement: number) => {
     setIndex(previous => Math.min(total - 1, Math.max(0, previous + movement)))
     viewport.current?.scrollTo(0, 0)
-  }, [total])
+    if (quick) reader.current?.closest('dialog')?.scrollTo(0, 0)
+  }, [quick, total])
 
   const changeZoom = useCallback((value: number, point?: Point) => {
     const element = viewport.current
@@ -194,8 +196,14 @@ export default function FlyerReader({ files, title, closeTo, quick = false }: {
 
   return (
     <section ref={reader} className={`flyer-reader${expanded ? ' flyer-reader-expanded' : ''}`} aria-label={`Visualizador de ${title}`}>
-      <div className="flyer-toolbar contrast-surface">
-        {!quick && <Link to={closeTo} className="public-button">Fechar</Link>}
+      {quick ? total > 1 && (
+        <nav className="flyer-quick-pagination" aria-label="Páginas do encarte">
+          <button type="button" aria-label="Página anterior" onClick={() => changePage(-1)} disabled={index === 0}><ChevronLeft aria-hidden="true" size={22} /></button>
+          <span role="status">{label}</span>
+          <button type="button" aria-label="Próxima página" onClick={() => changePage(1)} disabled={index === total - 1}><ChevronRight aria-hidden="true" size={22} /></button>
+        </nav>
+      ) : <div className="flyer-toolbar contrast-surface">
+        <Link to={closeTo} className="public-button">Fechar</Link>
         <button type="button" className="public-button" onClick={() => changePage(-1)} disabled={index === 0}>Anterior</button>
         <span role="status" className="flyer-page-count">{label}</span>
         <button type="button" className="public-button" onClick={() => changePage(1)} disabled={index === total - 1}>Próxima</button>
@@ -207,7 +215,7 @@ export default function FlyerReader({ files, title, closeTo, quick = false }: {
         <a className="public-button" href={url} target="_blank" rel="noopener noreferrer">
           {isPdf ? 'Abrir PDF original' : 'Abrir imagem original'}<span className="sr-only"> (abre em nova aba)</span>
         </a>
-      </div>
+      </div>}
       {error ? (
         <div className="public-message m-3">
           <p role="alert">Não foi possível carregar esta página do encarte.</p>
@@ -215,7 +223,7 @@ export default function FlyerReader({ files, title, closeTo, quick = false }: {
         </div>
       ) : (
         <>
-          {ready !== key && <progress className="flyer-progress" aria-label="Carregamento da página" max={100}
+          {ready !== key && <progress className={quick ? 'sr-only' : 'flyer-progress'} aria-label="Carregamento da página" max={100}
             value={pdf?.progress && pdf.progress < 100 ? pdf.progress : undefined} />}
           <div className={`flyer-viewport contrast-surface${nativeScroll ? ' flyer-viewport-native' : ''}`} ref={viewport} tabIndex={0} role="region" aria-label="Área de leitura"
             onPointerDown={nativeScroll ? undefined : pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd}

@@ -1,10 +1,9 @@
-import { Fragment, useEffect, useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { CalendarDays, FileText, Layers } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { catalogConfigured, loadCatalog, mediaUrl } from './catalog-api'
 import type { CatalogFlyer } from './catalog-api'
-import { AdPlacements } from '../ads/AdPlacements'
 import { updateParams } from './catalog-state'
 
 const dateFormat = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' })
@@ -45,25 +44,24 @@ function FlyerCover({ card, priority }: { card: CatalogFlyer; priority: boolean 
   )
 }
 
-function FlyerCard({ card, heading, showMarket, priority }: { card: CatalogFlyer; heading: 'h2' | 'h3'; showMarket: boolean; priority: boolean }) {
-  const Heading = heading
+function FlyerCard({ card, coversOnly, priority }: { card: CatalogFlyer; coversOnly: boolean; priority: boolean }) {
+  const Heading = coversOnly ? 'h2' : 'h3'
   const titleId = useId()
   const location = useLocation()
   const navigate = useNavigate()
   const href = `/${card.city_slug}/encarte/${card.slug}`
   return (
-    <article className="public-card">
+    <article className={`public-card${coversOnly ? ' public-card-cover-only' : ''}`}>
       <Link className="public-card-link" aria-labelledby={titleId} to={href} onClick={event => {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
-          !window.matchMedia('(max-width: 767px), (pointer: coarse)').matches) return
+          (!coversOnly && !window.matchMedia('(max-width: 767px), (pointer: coarse)').matches)) return
         event.preventDefault()
         void navigate(href, { state: { quickFlyer: { background: location, card } } })
       }}>
         <FlyerCover key={card.cover_id ?? card.id} card={card} priority={priority} />
-        <Heading id={titleId} className="public-card-title">{card.title}</Heading>
+        <Heading id={titleId} className={coversOnly ? 'sr-only' : 'public-card-title'}>{card.title}</Heading>
       </Link>
-      <div className="public-card-details">
-        {showMarket && <Link className="public-market-link" to={`/${card.city_slug}/mercado/${card.supermarket_slug}`}>{card.supermarket_name}</Link>}
+      {!coversOnly && <div className="public-card-details">
         <p className="public-card-date">
           <CalendarDays aria-hidden="true" size={15} />
           <time dateTime={card.valid_until}>Válido até {dateFormat.format(new Date(card.valid_until))}</time>
@@ -76,7 +74,7 @@ function FlyerCard({ card, heading, showMarket, priority }: { card: CatalogFlyer
             )}
           </div>
         )}
-      </div>
+      </div>}
     </article>
   )
 }
@@ -138,12 +136,7 @@ export function FlyerGrid({ city, market, page, term, category, params, pathname
         <ErrorPanel text="Não foi possível carregar os encartes." retry={() => void query.refetch()} />
       ) : items.length ? (
         <div className="public-grid">
-          {items.map((card, index) => (
-            <Fragment key={card.id}>
-              <FlyerCard card={card} heading={market ? 'h3' : 'h2'} showMarket={!market} priority={index === 0} />
-              {!market && index < items.length - 1 && <AdPlacements position="between_flyers" index={index + 1} />}
-            </Fragment>
-          ))}
+          {items.map((card, index) => <FlyerCard key={card.id} card={card} coversOnly={!market} priority={index === 0} />)}
         </div>
       ) : (
         <div className="public-message">

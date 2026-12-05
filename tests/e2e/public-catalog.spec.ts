@@ -117,8 +117,7 @@ test('filters by city, category and name using the address bar', async ({ page }
   await expect(search).toBeFocused()
   await expect(page.getByRole('combobox', { name: 'Cidade' })).toHaveValue('ponta-grossa')
   await expect(page.getByRole('article')).toHaveCount(3)
-  if (usingReferences) await expect(page.getByText('Válido até 10/12')).toBeVisible()
-  else await expect(page.getByText('2 páginas')).toBeVisible()
+  await expect(page.locator('.public-card-details')).toHaveCount(0)
 
   const matched = page.waitForRequest(r => new URL(r.url()).searchParams.get('search_term') === 'ATACADÍSTA')
   await search.fill('ATACADÍSTA')
@@ -179,8 +178,7 @@ test('preserves the entire cover at phone and desktop sizes', async ({ page }, t
 
 test('opens a supermarket, serves the intact original and handles unavailable links', async ({ page }) => {
   await mockCatalog(page)
-  await page.goto('/ponta-grossa')
-  await page.getByRole('link', { name: 'Max Atacadista', exact: true }).first().click()
+  await page.goto('/ponta-grossa/mercado/max-atacadista')
   await expect(page.getByRole('heading', { name: 'Max Atacadista', exact: true })).toBeVisible()
   await expect(page).toHaveTitle('Max Atacadista — ENCARTE')
   await expect(page.getByRole('article')).toHaveCount(3)
@@ -199,6 +197,21 @@ test('opens a supermarket, serves the intact original and handles unavailable li
   await expect(page.getByRole('link', { name: /Abrir imagem original/ })).toHaveCount(0)
   await page.goto('/ponta-grossa/mercado/inexistente')
   await expect(page.getByRole('heading', { name: 'Supermercado não encontrado' })).toBeVisible()
+})
+
+test('shows only covers on the home and opens a single page without a toolbar', async ({ page }) => {
+  await mockCatalog(page)
+  await page.goto('/ponta-grossa')
+  await expect(page.getByRole('searchbox')).toBeHidden()
+  await expect(page.locator('.public-card-details')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Busca e categorias' }).click()
+  await expect(page.getByRole('searchbox')).toBeVisible()
+  await page.getByRole('button', { name: 'Busca e categorias' }).click()
+  await page.getByRole('link', { name: 'Feira Gigante' }).click()
+  const dialog = page.getByRole('dialog', { name: /Feira Gigante/ })
+  await expect(dialog.getByRole('img', { name: 'Página 1 de 1' })).toBeVisible()
+  await expect(dialog.getByRole('button')).toHaveCount(1)
+  await expect(dialog.getByRole('button', { name: 'Fechar encarte' })).toBeVisible()
 })
 
 test('offers a keyboard skip link and announces a failed catalog request', async ({ page }) => {
