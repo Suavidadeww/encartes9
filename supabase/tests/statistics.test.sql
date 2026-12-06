@@ -59,6 +59,10 @@ begin
     raise exception 'Valid new view after the sliding window was lost';
   end if;
 
+  -- Restore the original date bucket before checking the aggregate totals.
+  update public.flyer_views set created_at=now()
+  where flyer_id=active_flyer and created_at=now()-interval '31 minutes';
+
   perform public.record_limited_ad_click(campaign, repeat('f',64), 'newsletter', budget);
   perform public.record_limited_ad_click(campaign, repeat('f',64), 'newsletter', budget);
   if (select count(*) from public.ad_clicks) <> 1 then raise exception 'Duplicate ad click was counted'; end if;

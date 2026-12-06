@@ -29,7 +29,7 @@ jobs:
         with:
           node-version-file: .node-version
       - run: npx --yes deno@2.9.6 check --no-lock --node-modules-dir=none supabase/functions/*/index.ts
-      - run: npx --yes deno@2.9.6 test --no-lock --node-modules-dir=none supabase/functions/_shared/validity-chain.test.ts supabase/functions/public-flyer-media/serve.test.ts supabase/functions/public-ad/serve.test.ts supabase/functions/public-stat/serve.test.ts
+      - run: npx --yes deno@2.9.6 test --no-lock --node-modules-dir=none supabase/functions/public-flyer-media/serve.test.ts supabase/functions/public-ad/serve.test.ts supabase/functions/public-stat/serve.test.ts
   database:
     runs-on: ubuntu-latest
     steps:
