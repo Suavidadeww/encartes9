@@ -5,26 +5,28 @@ import { addDays, saoPauloDay } from '../../supabase/functions/_shared/validity'
 import { mockSupabase, submitLogin } from './admin-session'
 
 const cityId = '10000000-0000-4000-8000-000000000051'
-const flyerId = '40000000-0000-4000-8000-000000000051'
 const fileId = '50000000-0000-4000-8000-000000000051'
-const batchId = '60000000-0000-4000-8000-000000000051'
 const start = saoPauloDay()
 const until = addDays(start, 5)
 
-async function openFlyers(page: Page, original?: Buffer, waitForUpload?: () => Promise<void>) {
-  let record: Record<string, unknown> | null = null
-  let completed = false
+async function openFlyers(page: Page, original?: Buffer, waitForUpload?: () => Promise<void>, rejectTitle?: string) {
+  const records = new Map<string, Record<string, unknown>>()
+  const completed = new Set<string>()
+  const batches = new Map<string, string>()
+  let rejected = false
   let receivedOriginal = false
   await mockSupabase(page, 'owner')
   await page.route(/https:\/\/encarte-test\.supabase\.co\/(?:rest\/v1\/(?!rpc\/current_admin_role)|storage\/v1\/object|functions\/v1\/)/, async route => {
     const request = route.request()
-    const path = new URL(request.url()).pathname
+    const url = new URL(request.url())
+    const path = url.pathname
+    const fromFilter = (field: string) => url.searchParams.get(field)?.slice(3)
     const headers = {
       'access-control-allow-origin': '*',
       'access-control-allow-methods': 'GET, POST, PUT, OPTIONS',
       'access-control-allow-headers': request.headers()['access-control-request-headers'] ?? '*',
       'access-control-expose-headers': 'Content-Range',
-      'content-range': record ? '0-0/1' : '*/0',
+      'content-range': records.size ? `0-${records.size - 1}/${records.size}` : '*/0',
     }
     if (request.method() === 'OPTIONS') { await route.fulfill({ status: 204, headers }); return }
     if (path.includes('/storage/v1/object/upload/sign/')) {
@@ -40,16 +42,26 @@ async function openFlyers(page: Page, original?: Buffer, waitForUpload?: () => P
         case 'categories':
         case 'supermarkets': return []
         case 'admin_dashboard': return { visitors: 0, visits: 0, views: 0, published: 0, scheduled: 0, expiring: 0, removed: 0, failed: 0, markets: 1, flyer_due: [] }
-        case 'flyers':
-          return record && request.headers()['accept']?.includes('object') ? record : record ? [record] : []
+        case 'flyers': {
+          const slug = fromFilter('slug')
+          const id = fromFilter('id')
+          if (id) return records.get(id) ?? null
+          if (slug) return [...records.values()].filter(record => record.slug === slug)
+          return [...records.values()]
+        }
         case 'flyer_files':
-          return completed ? [{ id: fileId, storage_path: 'flyers/original.png', mime_type: 'image/png', size_bytes: original?.length ?? 1,
+          return completed.has(fromFilter('flyer_id') ?? '') ? [{ id: fileId, storage_path: 'flyers/original.png', mime_type: 'image/png', size_bytes: original?.length ?? 1,
             width: 1100, height: 400, page_count: 1, sort_order: 0, thumb_paths: { 480: 'flyers/thumb480.webp', 960: 'flyers/thumb960.webp' } }] : []
         case 'write_flyer': {
           const input = request.postDataJSON()
           expect(input.fields).toMatchObject({ category_id: null, supermarket_id: null, valid_from: null, valid_until: until })
-          record = {
-            id: flyerId, city_id: cityId, supermarket_id: null, category_id: input.fields.category_id,
+          if (input.operation === 'publish' && input.fields.title === rejectTitle && !rejected) {
+            rejected = true
+            return { message: 'Falha de publicação simulada.' }
+          }
+          const id = input.flyer_id ?? crypto.randomUUID()
+          const record = {
+            id, city_id: cityId, supermarket_id: null, category_id: input.fields.category_id,
             title: input.fields.title, slug: input.fields.slug, description: null,
             status: input.operation === 'publish' ? 'published' : 'draft',
             updated_at: '2026-12-03T12:00:00+00:00', purge_token: null, purge_failed_at: null,
@@ -57,25 +69,29 @@ async function openFlyers(page: Page, original?: Buffer, waitForUpload?: () => P
             validity_evidence: input.fields.validity_evidence, valid_from: input.fields.valid_from,
             valid_until: input.fields.valid_until,
           }
+          records.set(id, record)
           return record
         }
         case 'flyer-upload': {
           const input = request.postDataJSON()
           if (input.action === 'prepare') {
             await waitForUpload?.()
+            const batchId = crypto.randomUUID()
+            batches.set(batchId, input.flyerId)
             return {
               batchId,
-              targets: [{ original: { path: 'flyers/original.png', token: 'test' },
-                thumbs: { 480: { path: 'flyers/thumb480.webp', token: 'test' }, 960: { path: 'flyers/thumb960.webp', token: 'test' } } }],
+              targets: [{ original: { path: `flyers/${input.flyerId}/original.png`, token: 'test' },
+                thumbs: { 480: { path: `flyers/${input.flyerId}/thumb480.webp`, token: 'test' }, 960: { path: `flyers/${input.flyerId}/thumb960.webp`, token: 'test' } } }],
             }
           }
-          completed = true
+          completed.add(batches.get(input.batchId) ?? '')
           return { thumbnailFailures: 0 }
         }
         default: return null
       }
     })()
-    await route.fulfill({ json: result, headers })
+    await route.fulfill({ json: result, headers,
+      status: result && typeof result === 'object' && 'message' in result ? 503 : 200 })
   })
   await page.goto('/admin/login')
   await submitLogin(page)
@@ -96,7 +112,7 @@ test('preserves uploaded bytes and publishes with dates entered by hand', async 
   await expect(page.getByText('Detalhes opcionais')).toHaveCount(0)
   await expect(page.getByLabel('Disponível a partir de')).toHaveCount(0)
   await expect(page.getByRole('combobox')).toHaveCount(0)
-  await expect(page.locator('input[type=file]')).not.toHaveAttribute('multiple', '')
+  await expect(page.locator('input[type=file]')).toHaveAttribute('multiple', '')
   await page.getByRole('button', { name: 'Publicar encarte' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.getByLabel('Disponível até').fill(until)
@@ -125,7 +141,7 @@ test('publishes two flyers with the same name and dates under different addresse
       await page.goto('/admin')
       await page.getByRole('link', { name: 'Adicionar encarte' }).click()
     }
-    await page.getByLabel('Selecionar arquivo', { exact: true }).setInputFiles({ name: 'mercado-teste.png', mimeType: 'image/png', buffer: original })
+    await page.getByLabel('Selecionar arquivos', { exact: true }).setInputFiles({ name: 'mercado-teste.png', mimeType: 'image/png', buffer: original })
     await expect(page.getByRole('combobox')).toHaveCount(0)
     await page.getByLabel('Disponível até').fill(until)
     await page.getByRole('button', { name: 'Publicar encarte' }).click()
@@ -171,23 +187,40 @@ test('rejects a disguised file and previews a real PDF with the local worker', a
   await expect(page.getByRole('dialog').getByRole('img', { name: 'Encarte, página 1' })).toBeVisible()
 })
 
-test('publishes a generic file with its own expiry and rejects a multiple-file drop', async ({ page }) => {
+test('publishes six standalone flyers with one date and retries only the failed publication', async ({ page }) => {
   const original = await sharp({ create: { width: 160, height: 240, channels: 3, background: '#356653' } }).png().toBuffer()
-  await openFlyers(page, original)
-  await expect(page.locator('main').getByText(/supermercado/i)).toHaveCount(0)
-  const input = page.getByLabel('Selecionar arquivo', { exact: true })
-  const dropped = await page.evaluateHandle(bytes => {
-    const data = new DataTransfer()
-    for (const name of ['foto.png', 'outro-mercado.png']) {
-      data.items.add(new File([new Uint8Array(bytes)], name, { type: 'image/png' }))
+  const draftSlugs: string[] = []
+  const published: string[] = []
+  let uploads = 0
+  page.on('request', request => {
+    if (request.url().endsWith('/functions/v1/flyer-upload') && request.postDataJSON().action === 'prepare') uploads++
+    if (request.url().endsWith('/rpc/write_flyer')) {
+      const input = request.postDataJSON()
+      if (input.operation === 'save') draftSlugs.push(input.fields.slug)
+      if (input.operation === 'publish') published.push(input.fields.title)
     }
-    return data
-  }, Array.from(original))
-  await input.dispatchEvent('drop', { dataTransfer: dropped })
-  await expect(page.getByRole('alert')).toHaveText('Envie um encarte por vez, com a data de validade dele.')
-  await input.setInputFiles({ name: 'foto.png', mimeType: 'image/png', buffer: original })
+  })
+  await openFlyers(page, original, undefined, 'Oferta 2')
+  await expect(page.locator('main').getByText(/supermercado/i)).toHaveCount(0)
+  const input = page.getByLabel('Selecionar arquivos', { exact: true })
+  await input.setInputFiles(Array.from({ length: 5 }, (_, index) => ({
+    name: `oferta-${index + 1}.png`, mimeType: 'image/png', buffer: original,
+  })))
+  await expect(page.getByText('oferta-5.png', { exact: true })).toBeVisible()
+  await input.setInputFiles({ name: 'oferta-6.pdf', mimeType: 'application/pdf', buffer: pdfFixture() })
   await page.getByLabel('Disponível até').fill(until)
-  await page.getByRole('button', { name: 'Publicar encarte' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Confirmar' }).click()
-  await expect(page.getByRole('status').filter({ hasText: 'Encarte publicado.' })).toBeVisible()
+  await page.getByRole('button', { name: 'Publicar 6 encartes' }).click()
+  const confirmation = page.getByRole('dialog')
+  await expect(confirmation.getByText('6 encartes com a mesma validade')).toBeVisible()
+  await confirmation.getByRole('button', { name: 'Confirmar' }).click()
+  await expect(confirmation.getByRole('alert')).toContainText('5 de 6 publicados.')
+  await confirmation.getByRole('button', { name: 'Tentar novamente' }).click()
+  await expect(page.getByRole('status').filter({ hasText: '6 encartes publicados.' })).toBeVisible()
+  expect(draftSlugs).toHaveLength(6)
+  expect(new Set(draftSlugs).size).toBe(6)
+  expect(draftSlugs.every(slug => slug.includes(`-${until}-`))).toBe(true)
+  expect(uploads).toBe(6)
+  expect(published).toEqual([
+    'Oferta 1', 'Oferta 2', 'Oferta 3', 'Oferta 4', 'Oferta 5', 'Oferta 6', 'Oferta 2',
+  ])
 })

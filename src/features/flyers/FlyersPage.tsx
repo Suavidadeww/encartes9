@@ -6,6 +6,7 @@ import { inputClass, primaryButton, secondaryButton } from '../catalog/CatalogDi
 import { flyerPageSize, loadFlyerLimits, loadFlyers } from './flyer-data'
 import type { Flyer } from './flyer-data'
 import { FlyerEditor } from './FlyerEditor'
+import { FlyerUploadForm } from './FlyerUploadForm'
 
 const statuses = { draft: 'Rascunho', scheduled: 'Agendado', published: 'Publicado', unpublished: 'Despublicado' }
 const dateFormat = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short' })
@@ -28,7 +29,7 @@ export function FlyersPage({ client, scope }: { client: AdminSupabase; scope: st
     retry: false,
     enabled: Boolean(editing) || parameters.has('novo'),
   })
-  const [published, setPublished] = useState(false)
+  const [published, setPublished] = useState(0)
   const adding = parameters.has('novo')
   const total = flyers.data?.total ?? 0
   const [now] = useState(Date.now)
@@ -42,11 +43,11 @@ export function FlyersPage({ client, scope }: { client: AdminSupabase; scope: st
     }
   }
 
-  if ((editing || adding) && limits.data) {
-    return <FlyerEditor key={editing?.id ?? 'novo'} client={client} initial={editing ?? null} limits={limits.data}
-      onClose={closeEditor} onPublished={() => { setPublished(true); closeEditor() }}
-      onChange={() => void cache.invalidateQueries({ queryKey: ['admin-flyers', scope] })} />
-  }
+  const refresh = () => void cache.invalidateQueries({ queryKey: ['admin-flyers', scope] })
+  if (editing && limits.data) return <FlyerEditor key={editing.id} client={client} initial={editing} limits={limits.data}
+    onClose={closeEditor} onChange={refresh} />
+  if (adding && limits.data) return <FlyerUploadForm client={client} limits={limits.data} onClose={closeEditor}
+    onPublished={count => { setPublished(count); closeEditor() }} onChange={refresh} />
 
   if (editing || adding) return (
     <main className="mx-auto max-w-4xl space-y-4 px-gutter py-8">
@@ -64,14 +65,16 @@ export function FlyersPage({ client, scope }: { client: AdminSupabase; scope: st
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-3xl font-bold tracking-tight">Encartes</h1>
         <button type="button" className={primaryButton} onClick={() => {
-          setPublished(false)
+          setPublished(0)
           const next = new URLSearchParams(parameters)
           next.delete('mercado')
           next.set('novo', '1')
           setParameters(next)
         }}>Novo encarte</button>
       </div>
-      {published && <p role="status" className="mt-4 rounded-panel bg-ice p-4 font-semibold">Encarte publicado.</p>}
+      {published > 0 && <p role="status" className="mt-4 rounded-panel bg-ice p-4 font-semibold">
+        {published === 1 ? 'Encarte publicado.' : `${published} encartes publicados.`}
+      </p>}
       <div className="mt-6 overflow-hidden rounded-panel border border-ink/10">
         <div className="flex flex-wrap items-end gap-3 border-b border-ink/10 p-4">
           <form className="flex grow items-end gap-2" onSubmit={event => {

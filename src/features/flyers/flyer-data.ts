@@ -89,6 +89,13 @@ export async function reloadFlyer(client: AdminSupabase, id: string) {
   return flyerSchema.parse(data)
 }
 
+export async function findDirectFlyer(client: AdminSupabase, slug: string) {
+  const { data, error } = await client.from('flyers').select('*').eq('slug', slug)
+    .is('supermarket_id', null).is('deleted_at', null).maybeSingle()
+  if (error) throw error
+  return data === null ? null : flyerSchema.parse(data)
+}
+
 export async function loadFiles(client: AdminSupabase, id: string) {
   const { data, error } = await client.from('flyer_files').select('*').eq('flyer_id', id).order('sort_order')
   if (error) throw error

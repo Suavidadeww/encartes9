@@ -4,7 +4,6 @@ import { ArrowLeft, ChevronDown, Upload } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { AdminSupabase } from '../../lib/admin-supabase'
 import { CatalogDialog, inputClass, primaryButton, secondaryButton } from '../catalog/CatalogDialog'
-import { toSlug } from '../catalog/catalog-data'
 import { saoPauloDay, validityInRange } from '../../../supabase/functions/_shared/validity'
 import {
   flyerError, loadFiles, orderFiles, reloadFlyer, saveFlyer,
@@ -12,17 +11,18 @@ import {
 import type {
   Dates, Fields, Flyer, FlyerFile, FlyerLimits, FlyerOperation,
 } from './flyer-data'
-import { titleFromFilename } from './filename'
 import { readOriginal, selectFiles } from './media'
 import type { PickedFile } from './media'
 import { regenerateThumbs, uploadFlyer } from './upload'
 import { FlyerFiles, FlyerPreview } from './FlyerFiles'
+import { displayDay, PublishProgressBar } from './FlyerFormUi'
+import type { PublishProgress } from './FlyerFormUi'
 
 const emptyDates: Dates = { start: '', end: '', source: 'manual', confidence: null, evidence: null }
-function initialFields(flyer: Flyer | null): Fields {
+function initialFields(flyer: Flyer): Fields {
   return {
-    title: flyer?.title ?? '', slug: flyer?.slug ?? '', description: flyer?.description ?? '',
-    market: flyer?.supermarket_id ?? null, category: flyer?.category_id ?? null,
+    title: flyer.title, slug: flyer.slug, description: flyer.description ?? '',
+    market: flyer.supermarket_id, category: flyer.category_id,
   }
 }
 function initialDates(flyer: Flyer | null): Dates {
@@ -43,35 +43,15 @@ function reordered<T>(files: T[], from: number, to: number) {
 const operationText = { publish: 'Publicar agora', schedule: 'Agendar', unpublish: 'Despublicar', archive: 'Excluir', duplicate: 'Duplicar' }
 type Confirmation = Exclude<FlyerOperation, 'save'> | 'duplicate'
 
-type PublishProgress = { value: number; total: number; label: string }
-
-function PublishProgressBar({ progress }: { progress: PublishProgress }) {
-  return (
-    <div className="space-y-3 rounded-panel border border-ink/10 bg-ice p-4">
-      <p role="status" className="flex items-center gap-2 text-sm font-semibold text-ink">
-        <Upload aria-hidden="true" size={17} />{progress.label}
-      </p>
-      <progress className="block h-3 w-full rounded-full accent-brand" aria-label="Progresso da publicação"
-        value={progress.value} max={progress.total} />
-    </div>
-  )
-}
-
-function displayDay(day: string) {
-  return day.split('-').reverse().join('/')
-}
-
-export function FlyerEditor({ client, initial, limits, onClose, onChange, onPublished }: {
+export function FlyerEditor({ client, initial, limits, onClose, onChange }: {
   client: AdminSupabase
-  initial: Flyer | null
+  initial: Flyer
   limits: FlyerLimits
   onClose: () => void
   onChange: () => void
-  onPublished: () => void
 }) {
   const cache = useQueryClient()
   const [record, setRecord] = useState(initial)
-  const simpleUpload = !initial
   const [fields, setFields] = useState(() => initialFields(initial))
   const [dates, setDates] = useState(() => initialDates(initial))
   const [picked, setPicked] = useState<PickedFile[]>([])
@@ -84,41 +64,28 @@ export function FlyerEditor({ client, initial, limits, onClose, onChange, onPubl
   const formRef = useRef<HTMLFormElement>(null)
 
   const files = useQuery({
-    queryKey: ['flyer-files', record?.id, record?.updated_at],
-    queryFn: () => loadFiles(client, record!.id),
-    enabled: Boolean(record),
+    queryKey: ['flyer-files', record.id, record.updated_at],
+    queryFn: () => loadFiles(client, record.id),
     gcTime: 0,
     retry: false,
   })
   const stored = files.data ?? []
   const [openedAt] = useState(Date.now)
-  const [urlSuffix] = useState(() => crypto.randomUUID().replaceAll('-', '').slice(0, 16))
-  const expired = Boolean(record?.valid_until && Date.parse(record.valid_until) < openedAt)
-  const locked = Boolean(record?.purge_token)
-  const canPublish = Boolean(record && stored.length && !picked.length && !locked)
+  const expired = Boolean(record.valid_until && Date.parse(record.valid_until) < openedAt)
+  const locked = Boolean(record.purge_token)
+  const canPublish = Boolean(stored.length && !picked.length && !locked)
   const today = saoPauloDay()
   const needsSchedule = dates.start > today
   const pastValidity = Boolean(dates.end && dates.end < today)
   const confirmsPublication = confirmation === 'publish' || confirmation === 'schedule'
-  const quickPublish = Boolean(picked.length && record?.status !== 'published' && !pastValidity)
-  const fileLabel = simpleUpload ? (picked.length || stored.length ? 'Trocar arquivo' : 'Selecionar arquivo')
-    : stored.length ? 'Substituir arquivos' : 'Selecionar arquivos'
-
-  function selectDocuments(next: PickedFile[]) {
-    setPicked(next)
-    if (record || !next.length) return
-    setFields(previous => ({ ...previous, title: titleFromFilename(next[0].name) || 'Encarte de ofertas' }))
-  }
+  const quickPublish = Boolean(picked.length && record.status !== 'published' && !pastValidity)
+  const fileLabel = stored.length ? 'Substituir arquivos' : 'Selecionar arquivos'
 
   async function chooseFiles(selected: File[]) {
     if (!selected.length || busy || locked) return
-    if (simpleUpload && selected.length > 1) {
-      setError('Envie um encarte por vez, com a data de validade dele.')
-      return
-    }
     setBusy(true)
     setError('')
-    try { selectDocuments(await selectFiles(selected, limits)) }
+    try { setPicked(await selectFiles(selected, limits)) }
     catch (reason) { setError(flyerError(reason)) }
     finally { setBusy(false) }
   }
@@ -129,10 +96,7 @@ export function FlyerEditor({ client, initial, limits, onClose, onChange, onPubl
     const sending = picked
     const releasing = operation === 'publish' || operation === 'schedule'
     const sendAndRelease = releasing && sending.length > 0
-    const title = fields.title.trim() || 'Encarte de ofertas'
-    const slugPart = toSlug(title).slice(0, 110).replace(/-$/, '') || 'encarte'
-    const automaticSlug = [slugPart, dates.end, urlSuffix].filter(Boolean).join('-')
-    const payload = { ...fields, title, slug: fields.slug.trim() || record?.slug || automaticSlug }
+    const payload = fields
     if (releasing && (!dates.end || operation === 'schedule' && !dates.start)) {
       setError('Preencha as datas de validade antes de continuar.')
       return
@@ -179,7 +143,6 @@ export function FlyerEditor({ client, initial, limits, onClose, onChange, onPubl
       }
       setConfirmation(undefined)
       onChange()
-      if (simpleUpload && operation === 'publish') onPublished()
     } catch (reason) {
       const detail = flyerError(reason)
       setError(fileSaved && releasing ? `${detail} Os arquivos já estão salvos. Você pode tentar publicar de novo.` : detail)
@@ -200,7 +163,7 @@ export function FlyerEditor({ client, initial, limits, onClose, onChange, onPubl
   }
 
   async function more(action: 'reorder' | 'regenerate' | 'duplicate', from?: number, to?: number, file?: FlyerFile) {
-    if (!record || busy) return
+    if (busy) return
     setBusy(true); setError(''); setMessage('')
     try {
       if (action === 'reorder' && from !== undefined && to !== undefined) {
@@ -258,17 +221,13 @@ export function FlyerEditor({ client, initial, limits, onClose, onChange, onPubl
       <header className="contrast-surface flex items-center gap-4 rounded-panel p-5 sm:p-6">
         <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-brand text-ink"><Upload aria-hidden="true" size={22} /></span>
         <div>
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{simpleUpload ? 'Novo encarte' : 'Editar encarte'}</h1>
+          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Editar encarte</h1>
         </div>
       </header>
       {locked && <p role="alert" className="mt-4 rounded-lg bg-ice p-3">Este encarte está em processo de purga.</p>}
       {message && <p role="status" className="mt-4 rounded-lg bg-ice p-3">{message}</p>}
       {error && !confirmation && <p role="alert" className="mt-4 text-red-800">{error}</p>}
-      <form ref={formRef} className="mt-6 space-y-6" onSubmit={event => {
-        event.preventDefault()
-        if (!simpleUpload) void run('save')
-        else if (picked.length || canPublish) confirm('publish')
-      }}>
+      <form ref={formRef} className="mt-6 space-y-6" onSubmit={event => void run('save', event)}>
         <fieldset disabled={busy || locked} className="min-w-0 space-y-4">
           <legend className="mb-2 text-lg font-bold">Arquivo do encarte</legend>
           <label className="relative grid cursor-pointer justify-items-center gap-2 rounded-panel border-2 border-dashed border-ink/35 bg-ice px-4 py-6 text-center hover:border-ink focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink sm:py-8"
@@ -279,9 +238,9 @@ export function FlyerEditor({ client, initial, limits, onClose, onChange, onPubl
             }}>
             <Upload aria-hidden="true" size={26} />
             <span className="font-semibold">{fileLabel}</span>
-            <span className="text-sm text-muted">{simpleUpload ? 'Arraste um PDF ou uma imagem JPG, PNG ou WebP.' : 'Arraste um PDF ou imagens JPG, PNG ou WebP.'}</span>
+            <span className="text-sm text-muted">Arraste um PDF ou imagens JPG, PNG ou WebP.</span>
             <input className="absolute inset-0 h-full w-full cursor-pointer opacity-0" type="file" aria-label={fileLabel}
-              aria-describedby="flyer-file-limits" accept=".pdf,.jpg,.jpeg,.png,.webp" multiple={!simpleUpload} onChange={event => {
+              aria-describedby="flyer-file-limits" accept=".pdf,.jpg,.jpeg,.png,.webp" multiple onChange={event => {
                 const selected = Array.from(event.target.files ?? [])
                 event.target.value = ''
                 void chooseFiles(selected)
@@ -290,22 +249,22 @@ export function FlyerEditor({ client, initial, limits, onClose, onChange, onPubl
           <p id="flyer-file-limits" className="text-sm text-muted">PDF de até {limits.pdf_mb} MB ou imagens de até {limits.image_mb} MB cada. Até {limits.max_pages} páginas.</p>
           {picked.length ? (
             <FlyerFiles files={picked} disabled={busy || locked} allowRemove onPreview={setPreview}
-              onChange={(from, to) => selectDocuments(reordered(picked, from, to))} />
+              onChange={(from, to) => setPicked(reordered(picked, from, to))} />
           ) : stored.length ? (
             <FlyerFiles files={stored} disabled={busy || locked} allowRemove={false} onPreview={setPreview}
               onChange={(from, to) => void more('reorder', from, to)} onRegenerate={file => void more('regenerate', undefined, undefined, file)} />
           ) : files.isError ? <p role="alert">Não foi possível listar os arquivos.</p>
-            : record && files.isPending ? <p role="status">Carregando arquivos…</p> : null}
+            : files.isPending ? <p role="status">Carregando arquivos…</p> : null}
         </fieldset>
 
         <fieldset disabled={busy || locked} className="min-w-0 rounded-panel border border-ink/15 p-4 sm:p-5">
           <legend className="px-2 text-lg font-bold">Validade</legend>
           <div className="grid gap-4 sm:grid-cols-2">
-            {!simpleUpload && <label className="grid min-w-0 gap-1 text-sm font-semibold">Disponível a partir de
+            <label className="grid min-w-0 gap-1 text-sm font-semibold">Disponível a partir de
               <input className={inputClass} type="date" value={dates.start} onChange={e => editDates('start', e.target.value)} />
-            </label>}
+            </label>
             <label className="grid min-w-0 gap-1 text-sm font-semibold">Disponível até
-              <input className={inputClass} type="date" required={simpleUpload} min={simpleUpload ? today : undefined}
+              <input className={inputClass} type="date"
                 value={dates.end} onChange={e => editDates('end', e.target.value)} />
             </label>
           </div>
@@ -313,19 +272,17 @@ export function FlyerEditor({ client, initial, limits, onClose, onChange, onPubl
         </fieldset>
 
         <div className="flex flex-wrap items-start gap-2">
-          {simpleUpload && <button type="submit" className={primaryButton}
-            disabled={busy || locked || (!picked.length && !canPublish)}>Publicar encarte</button>}
-          {!simpleUpload && quickPublish && <button type="button" className={primaryButton} disabled={busy || locked}
-            onClick={() => confirm(needsSchedule ? 'schedule' : 'publish')}>{needsSchedule ? 'Enviar e agendar' : 'Enviar, publicar e ver supermercado'}</button>}
-          {!simpleUpload && canPublish && record?.status !== 'published' && !pastValidity && (
+          {quickPublish && <button type="button" className={primaryButton} disabled={busy || locked}
+            onClick={() => confirm(needsSchedule ? 'schedule' : 'publish')}>{needsSchedule ? 'Enviar e agendar' : 'Enviar e publicar'}</button>}
+          {canPublish && record.status !== 'published' && !pastValidity && (
             <button type="button" className={primaryButton} disabled={busy} onClick={() => confirm(needsSchedule ? 'schedule' : 'publish')}>
               {needsSchedule ? 'Agendar' : 'Publicar agora'}
             </button>
           )}
-          {!simpleUpload && <button type="submit" className={quickPublish || (canPublish && record?.status !== 'published' && !pastValidity) ? secondaryButton : primaryButton} disabled={busy || locked}>
-            {busy ? 'Processando…' : record?.status === 'published' ? 'Salvar alterações' : 'Salvar encarte'}
-          </button>}
-          {!simpleUpload && record && !locked && (
+          <button type="submit" className={quickPublish || (canPublish && record.status !== 'published' && !pastValidity) ? secondaryButton : primaryButton} disabled={busy || locked}>
+            {busy ? 'Processando…' : record.status === 'published' ? 'Salvar alterações' : 'Salvar encarte'}
+          </button>
+          {!locked && (
             <details className="group">
               <summary className={`${secondaryButton} flex cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden`}>
                 Mais ações <ChevronDown aria-hidden="true" size={15} className="group-open:rotate-180" />
