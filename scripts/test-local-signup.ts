@@ -25,9 +25,9 @@ const response = await fetch(new URL('/auth/v1/signup', endpoint), {
     password: crypto.randomUUID(),
   }),
 })
-const result = z.object({ code: z.string().optional(), error_code: z.string().optional() })
+const result = z.object({ code: z.union([z.string(), z.number()]).optional(), error_code: z.string().optional() })
   .parse(await response.json())
-if (response.ok || (result.code ?? result.error_code) !== 'signup_disabled') {
+if (response.ok || (result.error_code ?? result.code) !== 'signup_disabled') {
   throw new Error(`Public signup rejection was not verified (HTTP ${response.status}).`)
 }
 console.log('Supabase rejected public signup.')
