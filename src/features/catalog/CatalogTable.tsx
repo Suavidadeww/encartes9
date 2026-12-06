@@ -1,4 +1,3 @@
-import { Link } from 'react-router-dom'
 import { optionLabel } from './catalog-data'
 import type { SupermarketRow } from '../../types/database'
 import type { CatalogKind, CatalogOptions, EntityRow } from './catalog-data'
@@ -61,8 +60,6 @@ export function CatalogTable({ rows, kind, options, onOpen, onDefault, busy }: {
                   <div className="flex flex-wrap items-start">
                     {'city_id' in row && (
                       <>
-                        {row.active && !row.deleted_at && cityNames.has(row.city_id) &&
-                          <Link className={`${actionClass} inline-flex items-center`} to={`/admin/encartes?novo=1&mercado=${row.id}`}>Adicionar encarte</Link>}
                         <button type="button" className={actionClass} onClick={() => onOpen({ type: 'details', row })}>Detalhes</button>
                         <button type="button" className={actionClass} onClick={() => onOpen({ type: 'history', row })}>Histórico</button>
                       </>

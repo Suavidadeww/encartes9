@@ -146,16 +146,17 @@ export function FlyerEntryPage({ preview }: { preview?: CatalogFlyer } = {}) {
   if (deadline !== null && today > deadline) return <MissingPage city={cidade} title="Encarte vencido" />
 
   const record = item.record
+  const backTo = record.supermarket_slug ? `/${record.city_slug}/mercado/${record.supermarket_slug}` : `/${record.city_slug}`
   return (
     <main id={preview ? undefined : 'conteudo'} tabIndex={-1} className={preview ? 'public-quick-content' : 'public-content'}>
-      {!preview && <BackLink url={`/${record.city_slug}/mercado/${record.supermarket_slug}`} label={record.supermarket_name} />}
+      {!preview && <BackLink url={backTo} label={record.supermarket_name ?? 'Voltar aos encartes'} />}
       <PublicStats flyer={record.id} />
       {!preview && <h1 className="public-title mt-3">{record.title}</h1>}
       {!preview && <p className="mt-2">Válido até <time dateTime={record.valid_until}>{formatDate.format(new Date(record.valid_until))}</time></p>}
       {!preview && record.description && <p className="mt-3 max-w-prose whitespace-pre-wrap">{record.description}</p>}
       {item.files.length ? (
         <Suspense fallback={preview ? <QuickCover card={preview} today={today} /> : <p role="status" className="mt-6">Carregando visualizador…</p>}>
-          <FlyerReader key={record.id} files={item.files} title={record.title} quick={Boolean(preview)} closeTo={`/${record.city_slug}/mercado/${record.supermarket_slug}`} />
+          <FlyerReader key={record.id} files={item.files} title={record.title} quick={Boolean(preview)} closeTo={backTo} />
         </Suspense>
       ) : <p className="mt-6">O arquivo está indisponível.</p>}
     </main>

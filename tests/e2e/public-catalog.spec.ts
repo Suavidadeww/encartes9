@@ -39,7 +39,8 @@ test.beforeAll(async () => {
   }))
 })
 
-async function mockCatalog(page: Page, mode?: 'images' | 'pdf', media = assets) {
+async function mockCatalog(page: Page, mode?: 'images' | 'pdf', media = assets, direct = false) {
+  const association = { supermarket_slug: direct ? null : 'max-atacadista', supermarket_name: direct ? null : 'Max Atacadista' }
   await page.clock.setFixedTime(new Date(instant))
   await page.context().route('https://encarte-test.supabase.co/**', async route => {
     const request = route.request()
@@ -63,7 +64,7 @@ async function mockCatalog(page: Page, mode?: 'images' | 'pdf', media = assets) 
         const hasMatch = normalized('Max Atacadista').includes(term) && (!selection || selection === 'atacarejos') && (!market || market === 'max-atacadista')
         data = hasMatch && city === 'ponta-grossa' ? media.map((asset, index) => ({
           id: flyerIds[index], slug: slugs[index], title: titles[index], valid_until: validity[index], city_slug: city,
-          supermarket_slug: 'max-atacadista', supermarket_name: 'Max Atacadista', category_name: 'Atacarejos',
+          ...association, category_name: direct ? null : 'Atacarejos',
           page_count: index === 0 && !usingReferences ? 2 : 1, cover_id: fileIds[index], cover_mime_type: 'image/jpeg',
           cover_width: asset.width, cover_height: asset.height, thumbnail_480: true, thumbnail_960: true,
         })) : []
@@ -75,7 +76,7 @@ async function mockCatalog(page: Page, mode?: 'images' | 'pdf', media = assets) 
       case 'public_flyers_v': {
         const index = slugs.indexOf(url.searchParams.get('slug')?.slice(3) ?? '')
         data = index < 0 ? [] : [{ id: flyerIds[index], slug: slugs[index], title: titles[index], description: null,
-          valid_until: validity[index], city_slug: 'ponta-grossa', supermarket_slug: 'max-atacadista', supermarket_name: 'Max Atacadista' }]
+          valid_until: validity[index], city_slug: 'ponta-grossa', ...association }]
         break
       }
       case 'public_flyer_page_assets_v': {
@@ -199,8 +200,8 @@ test('opens a supermarket, serves the intact original and handles unavailable li
   await expect(page.getByRole('heading', { name: 'Supermercado não encontrado' })).toBeVisible()
 })
 
-test('shows only covers on the home and opens a single page without a toolbar', async ({ page }) => {
-  await mockCatalog(page)
+test('shows direct flyers as covers and opens a single page without a toolbar', async ({ page }) => {
+  await mockCatalog(page, undefined, assets, true)
   await page.goto('/ponta-grossa')
   await expect(page.getByRole('searchbox')).toBeHidden()
   await expect(page.locator('.public-card-details')).toHaveCount(0)
@@ -211,7 +212,10 @@ test('shows only covers on the home and opens a single page without a toolbar', 
   const dialog = page.getByRole('dialog', { name: /Feira Gigante/ })
   await expect(dialog.getByRole('img', { name: 'Página 1 de 1' })).toBeVisible()
   await expect(dialog.getByRole('button')).toHaveCount(1)
-  await expect(dialog.getByRole('button', { name: 'Fechar encarte' })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Fechar encarte' }).click()
+  await expect(dialog).toBeHidden()
+  await page.goto(readerPath)
+  await expect(page.getByRole('link', { name: 'Voltar aos encartes' })).toHaveAttribute('href', '/ponta-grossa')
 })
 
 test('aligns mixed cover formats and centers short flyers on a phone', async ({ page }) => {

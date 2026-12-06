@@ -111,7 +111,7 @@ Deno.serve(endpoint(async request => {
       throw new RequestError(422, 'Envie um PDF ou um conjunto de imagens dentro dos limites.')
     }
 
-    const prefix = `flyers/${record.city_id}/${record.supermarket_id}/${record.id}`
+    const prefix = `flyers/${record.city_id}/${record.supermarket_id ?? 'direto'}/${record.id}`
     const manifest = files.map(file => {
       const id = crypto.randomUUID()
       const stem = `${prefix}/${id}`

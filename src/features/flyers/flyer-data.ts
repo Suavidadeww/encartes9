@@ -4,7 +4,7 @@ import type { AdminSupabase } from '../../lib/admin-supabase'
 import { flyerMimeTypes } from '../../../supabase/functions/_shared/file-signature'
 
 export const flyerSchema = z.object({
-  id: z.uuid(), city_id: z.uuid(), supermarket_id: z.uuid(), category_id: z.uuid(),
+  id: z.uuid(), city_id: z.uuid(), supermarket_id: z.uuid().nullable(), category_id: z.uuid().nullable(),
   title: z.string(), slug: z.string(), description: z.string().nullable(),
   status: z.enum(['draft', 'scheduled', 'published', 'unpublished']),
   valid_from: z.string().nullable(), valid_until: z.string().nullable(),
@@ -34,7 +34,7 @@ export type Dates = {
   confidence: number | null
   evidence: string | null
 }
-export type Fields = { title: string; slug: string; market: string; category: string; description: string }
+export type Fields = { title: string; slug: string; market: string | null; category: string | null; description: string }
 export type FlyerOperation = 'save' | 'publish' | 'schedule' | 'unpublish' | 'archive'
 
 const errors: Record<string, string> = {
@@ -44,7 +44,7 @@ const errors: Record<string, string> = {
   invalid_publication_dates: 'Confira as datas e se o início corresponde à publicação ou ao agendamento.',
   invalid_validity_range: 'Confira o intervalo de validade e o limite de dias.',
   requires_valid_files: 'Envie os arquivos antes de publicar ou agendar.',
-  inactive_market_or_city: 'O supermercado e a cidade precisam estar ativos.',
+  inactive_market_or_city: 'O catálogo precisa de uma cidade ativa para publicar.',
   flyer_changed: 'O encarte mudou em outro acesso. Reabra o cadastro para continuar.',
   public_slug_locked: 'O endereço de um encarte já publicado ou agendado é preservado.',
 }
@@ -108,17 +108,6 @@ export async function loadFlyers(client: AdminSupabase, search: string, status: 
   const { data, error, count } = await query
   if (error) throw error
   return { records: z.array(flyerSchema).parse(data), total: count ?? 0 }
-}
-
-export async function loadMarketOptions(client: AdminSupabase, signal: AbortSignal) {
-  const markets: { id: string; name: string; slug: string; city_id: string; category_id: string; active: boolean; deleted_at: string | null }[] = []
-  for (let start = 0; ; start += 250) {
-    const { data, error } = await client.from('supermarkets').select('id,name,slug,city_id,category_id,active,deleted_at')
-      .order('name').order('id').range(start, start + 249).abortSignal(signal)
-    if (error) throw error
-    markets.push(...data)
-    if (data.length < 250) return markets
-  }
 }
 
 export async function loadFlyerLimits(client: AdminSupabase, signal: AbortSignal) {

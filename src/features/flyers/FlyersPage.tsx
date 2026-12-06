@@ -1,10 +1,9 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import type { AdminSupabase } from '../../lib/admin-supabase'
-import { fetchCatalogOptions } from '../catalog/catalog-data'
 import { inputClass, primaryButton, secondaryButton } from '../catalog/CatalogDialog'
-import { flyerPageSize, loadFlyerLimits, loadFlyers, loadMarketOptions } from './flyer-data'
+import { flyerPageSize, loadFlyerLimits, loadFlyers } from './flyer-data'
 import type { Flyer } from './flyer-data'
 import { FlyerEditor } from './FlyerEditor'
 
@@ -23,54 +22,56 @@ export function FlyersPage({ client, scope }: { client: AdminSupabase; scope: st
     queryKey: ['admin-flyers', scope, search, status, page], queryFn: ({ signal }) => loadFlyers(client, search, status, page, signal),
     retry: false, gcTime: 0,
   })
-  const choices = useQuery({
-    queryKey: ['flyer-choices', scope],
-    queryFn: async ({ signal }) => {
-      const [options, markets, limits] = await Promise.all([
-        fetchCatalogOptions(client, signal), loadMarketOptions(client, signal), loadFlyerLimits(client, signal),
-      ])
-      return { options: { ...options, markets }, limits }
-    },
+  const limits = useQuery({
+    queryKey: ['flyer-limits', scope],
+    queryFn: ({ signal }) => loadFlyerLimits(client, signal),
     retry: false,
-    gcTime: 0,
+    enabled: Boolean(editing) || parameters.has('novo'),
   })
-  const hasMarkets = choices.data?.options.markets.some(market => market.active && !market.deleted_at)
+  const [published, setPublished] = useState(false)
   const adding = parameters.has('novo')
   const total = flyers.data?.total ?? 0
   const [now] = useState(Date.now)
-  if ((editing || adding) && choices.data) {
-    const marketContext = adding ? parameters.get('mercado') : null
-    return <FlyerEditor key={editing?.id ?? marketContext ?? 'novo'} marketContext={marketContext} client={client} initial={editing ?? null} limits={choices.data.limits} choices={choices.data.options}
-      onClose={() => {
-        setEditing(undefined)
-        if (adding) {
-          const next = new URLSearchParams(parameters)
-          next.delete('novo')
-          next.delete('mercado')
-          setParameters(next, { replace: true })
-        }
-      }} onChange={() => void cache.invalidateQueries({ queryKey: ['admin-flyers', scope] })} />
+  function closeEditor() {
+    setEditing(undefined)
+    if (adding) {
+      const next = new URLSearchParams(parameters)
+      next.delete('novo')
+      next.delete('mercado')
+      setParameters(next, { replace: true })
+    }
   }
+
+  if ((editing || adding) && limits.data) {
+    return <FlyerEditor key={editing?.id ?? 'novo'} client={client} initial={editing ?? null} limits={limits.data}
+      onClose={closeEditor} onPublished={() => { setPublished(true); closeEditor() }}
+      onChange={() => void cache.invalidateQueries({ queryKey: ['admin-flyers', scope] })} />
+  }
+
+  if (editing || adding) return (
+    <main className="mx-auto max-w-4xl space-y-4 px-gutter py-8">
+      <button type="button" className={secondaryButton} onClick={closeEditor}>Voltar aos encartes</button>
+      {limits.isError ? <>
+        <p role="alert">Não foi possível carregar o formulário.</p>
+        <button type="button" className={primaryButton} onClick={() => void limits.refetch()}>Tentar novamente</button>
+      </> : <p role="status">Carregando formulário…</p>}
+    </main>
+  )
+
 
   return (
     <main className="mx-auto max-w-6xl px-gutter py-8 sm:py-10">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-3xl font-bold tracking-tight">Encartes</h1>
-        <button type="button" className={primaryButton} disabled={choices.isError} onClick={() => {
+        <button type="button" className={primaryButton} onClick={() => {
+          setPublished(false)
           const next = new URLSearchParams(parameters)
           next.delete('mercado')
           next.set('novo', '1')
           setParameters(next)
         }}>Novo encarte</button>
       </div>
-      {choices.isSuccess && !hasMarkets && (
-        <section className="mt-4 grid gap-2 rounded-panel bg-ice p-4" aria-labelledby="flyer-setup">
-          <h2 id="flyer-setup" className="font-semibold">Prepare o catálogo para adicionar encartes</h2>
-          <div className="flex flex-wrap gap-3 text-sm font-semibold underline underline-offset-4">
-            {!hasMarkets && <Link to="/admin/supermercados">Cadastrar supermercado</Link>}
-          </div>
-        </section>
-      )}
+      {published && <p role="status" className="mt-4 rounded-panel bg-ice p-4 font-semibold">Encarte publicado.</p>}
       <div className="mt-6 overflow-hidden rounded-panel border border-ink/10">
         <div className="flex flex-wrap items-end gap-3 border-b border-ink/10 p-4">
           <form className="flex grow items-end gap-2" onSubmit={event => {
@@ -89,15 +90,15 @@ export function FlyersPage({ client, scope }: { client: AdminSupabase; scope: st
             </select>
           </label>
         </div>
-        {flyers.isPending || choices.isPending ? <p className="p-5" role="status">Carregando encartes…</p>
-          : flyers.isError || choices.isError ? <div className="space-y-3 p-5">
+        {flyers.isPending ? <p className="p-5" role="status">Carregando encartes…</p>
+          : flyers.isError ? <div className="space-y-3 p-5">
             <p role="alert">Não foi possível carregar os encartes.</p>
-            <button type="button" className={secondaryButton} onClick={() => { void choices.refetch(); void flyers.refetch() }}>Tentar novamente</button>
+            <button type="button" className={secondaryButton} onClick={() => void flyers.refetch()}>Tentar novamente</button>
           </div> : flyers.data?.records.length ? (
             <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Lista de encartes">
               <table className="w-full min-w-[35rem] text-left text-sm">
                 <thead className="bg-ice">
-                  <tr><th className="p-3" scope="col">Título</th><th className="p-3" scope="col">Supermercado</th>
+                  <tr><th className="p-3" scope="col">Título</th>
                     <th className="p-3" scope="col">Situação</th><th className="p-3" scope="col">Validade</th><th className="p-3" scope="col">Ações</th></tr>
                 </thead>
                 <tbody className="divide-y divide-ink/10">
@@ -108,7 +109,6 @@ export function FlyersPage({ client, scope }: { client: AdminSupabase; scope: st
                     return (
                       <tr key={record.id}>
                         <th scope="row" className="max-w-64 break-words p-3">{record.title}</th>
-                        <td className="p-3">{choices.data?.options.markets.find(market => market.id === record.supermarket_id)?.name ?? '—'}</td>
                         <td className="p-3">{statuses[record.status]}
                           {record.purge_failed_at && <p className="font-semibold text-red-800">Falha na purga</p>}
                         </td>

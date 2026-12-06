@@ -4,7 +4,7 @@ const city = z.object({ id: z.uuid(), slug: z.string(), name: z.string(), state:
 const category = z.object({ slug: z.string(), name: z.string() })
 const flyer = z.object({
   id: z.uuid(), slug: z.string(), title: z.string(), valid_until: z.string(), city_slug: z.string(),
-  supermarket_slug: z.string(), supermarket_name: z.string(),
+  supermarket_slug: z.nullable(z.string()), supermarket_name: z.nullable(z.string()),
   category_name: z.nullable(z.string()), page_count: z.number(),
   cover_id: z.nullable(z.uuid()), cover_mime_type: z.nullable(z.string()),
   cover_width: z.nullable(z.number()), cover_height: z.nullable(z.number()),
@@ -18,7 +18,7 @@ const market = z.object({
 })
 const flyerDetail = z.object({
   id: z.uuid(), slug: z.string(), title: z.string(), description: z.nullable(z.string()), valid_until: z.string(),
-  city_slug: z.string(), supermarket_slug: z.string(), supermarket_name: z.string(),
+  city_slug: z.string(), supermarket_slug: z.nullable(z.string()), supermarket_name: z.nullable(z.string()),
 })
 const pageAsset = z.object({
   id: z.uuid(), mime_type: z.enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']),

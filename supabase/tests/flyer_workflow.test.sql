@@ -172,6 +172,75 @@ begin
 end; $$;
 reset role;
 
+-- Direct uploads only require an active city, a file and an expiry.
+update public.cities set is_default = false where is_default;
+update public.cities set is_default = true where slug = 'stage-five';
+
+set local role authenticated;
+select set_config('encarte.direct_fields',
+  jsonb_build_object('title', 'Encarte direto', 'slug', 'encarte-direto',
+    'valid_until', (now() at time zone 'America/Sao_Paulo')::date + 1)::text, true);
+select set_config('encarte.direct_flyer',
+  public.write_flyer(null, null, 'save', current_setting('encarte.direct_fields')::jsonb) ->> 'id', true);
+reset role;
+
+set local role service_role;
+insert into public.flyer_files (id, flyer_id, storage_path, mime_type, size_bytes, width, height, page_count, sort_order, thumb_paths)
+select '50000000-0000-4000-8000-000000000071', id,
+  'flyers/' || city_id || '/direto/' || id || '/original.png',
+  'image/png', 20, 640, 800, 1, 0, jsonb_build_object('960', 'direto-fixture/960.webp')
+from public.flyers where id = current_setting('encarte.direct_flyer')::uuid;
+reset role;
+
+set local role authenticated;
+do $$
+declare
+  target uuid := current_setting('encarte.direct_flyer')::uuid;
+  result jsonb;
+begin
+  result := public.write_flyer(target, (select updated_at from public.flyers where id = target),
+    'publish', current_setting('encarte.direct_fields')::jsonb);
+  if result ->> 'status' <> 'published' or result ->> 'city_id' <> '10000000-0000-4000-8000-000000000051'
+    or result ->> 'supermarket_id' is not null or result ->> 'category_id' is not null then
+    raise exception 'The direct flyer did not publish to the default city';
+  end if;
+end;
+$$;
+reset role;
+
+set local role anon;
+do $$ begin
+  if not exists (
+    select 1 from public.flyer_catalog_page('stage-five', 'direto')
+    where id = current_setting('encarte.direct_flyer')::uuid and supermarket_slug is null
+  ) then raise exception 'The direct flyer did not appear in the public catalog'; end if;
+end; $$;
+reset role;
+
+update public.flyers set valid_until = now() - interval '1 second'
+where id = current_setting('encarte.direct_flyer')::uuid;
+set local role service_role;
+do $$
+declare
+  target uuid := current_setting('encarte.direct_flyer')::uuid;
+  claim record;
+begin
+  if exists (select 1 from public.resolve_flyer_media_lease('50000000-0000-4000-8000-000000000071', 'original')) then
+    raise exception 'Expired direct media was still public';
+  end if;
+  select * into claim from public.expired_flyer_batch(false, true) where id = target;
+  if not found or cardinality(claim.paths) <> 2 or not public.finish_flyer_purge(target, claim.token, true) then
+    raise exception 'The expired direct flyer or its paths were missed';
+  end if;
+  if exists (select 1 from public.flyers where id = target)
+    or exists (select 1 from public.flyer_files where flyer_id = target)
+    or not public.flyer_gone('stage-five', 'encarte-direto') then
+    raise exception 'The expired direct flyer was not fully deleted';
+  end if;
+end;
+$$;
+reset role;
+
 select extensions.pass('draft, validated upload, publication, expiry, retry, history and Vault restrictions');
 select * from extensions.finish();
 rollback;

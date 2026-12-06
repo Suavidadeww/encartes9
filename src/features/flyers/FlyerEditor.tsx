@@ -2,17 +2,15 @@ import { useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowLeft, ChevronDown, Upload } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate } from 'react-router-dom'
 import type { AdminSupabase } from '../../lib/admin-supabase'
 import { CatalogDialog, inputClass, primaryButton, secondaryButton } from '../catalog/CatalogDialog'
-import { optionLabel, toSlug } from '../catalog/catalog-data'
-import type { CatalogOptions } from '../catalog/catalog-data'
+import { toSlug } from '../catalog/catalog-data'
 import { saoPauloDay, validityInRange } from '../../../supabase/functions/_shared/validity'
 import {
   flyerError, loadFiles, orderFiles, reloadFlyer, saveFlyer,
 } from './flyer-data'
 import type {
-  Dates, Fields, Flyer, FlyerFile, FlyerLimits, FlyerOperation, loadMarketOptions,
+  Dates, Fields, Flyer, FlyerFile, FlyerLimits, FlyerOperation,
 } from './flyer-data'
 import { titleFromFilename } from './filename'
 import { readOriginal, selectFiles } from './media'
@@ -20,29 +18,11 @@ import type { PickedFile } from './media'
 import { regenerateThumbs, uploadFlyer } from './upload'
 import { FlyerFiles, FlyerPreview } from './FlyerFiles'
 
-type Choices = CatalogOptions & { markets: Awaited<ReturnType<typeof loadMarketOptions>> }
 const emptyDates: Dates = { start: '', end: '', source: 'manual', confidence: null, evidence: null }
-function findMarket(choices: Choices, filename: string) {
-  const words = `-${toSlug(filename)}-`
-  const active = choices.markets.filter(market => market.active && !market.deleted_at)
-  const matches = active.filter(market => words.includes(`-${toSlug(market.name)}-`))
-  const byCity = matches.filter(market => {
-    const city = choices.cities.find(item => item.id === market.city_id)
-    return city && words.includes(`-${toSlug(city.name)}-`)
-  })
-  return (byCity.length === 1 ? byCity[0] : matches.length === 1 ? matches[0] : active.length === 1 ? active[0] : undefined)?.id ?? ''
-}
-
-function defaultCategory(choices: Choices, marketId: string) {
-  const marketCategory = choices.markets.find(market => market.id === marketId)?.category_id
-  return choices.categories.find(category => category.id === marketCategory && category.active && !category.deleted_at)?.id ?? ''
-}
-
-function initialFields(flyer: Flyer | null, choices: Choices, marketContext: string | null): Fields {
-  const market = flyer?.supermarket_id ?? (marketContext === null ? findMarket(choices, '') : marketContext)
+function initialFields(flyer: Flyer | null): Fields {
   return {
     title: flyer?.title ?? '', slug: flyer?.slug ?? '', description: flyer?.description ?? '',
-    market, category: flyer?.category_id ?? defaultCategory(choices, market),
+    market: flyer?.supermarket_id ?? null, category: flyer?.category_id ?? null,
   }
 }
 function initialDates(flyer: Flyer | null): Dates {
@@ -81,20 +61,18 @@ function displayDay(day: string) {
   return day.split('-').reverse().join('/')
 }
 
-export function FlyerEditor({ client, initial, choices, limits, marketContext, onClose, onChange }: {
+export function FlyerEditor({ client, initial, limits, onClose, onChange, onPublished }: {
   client: AdminSupabase
   initial: Flyer | null
-  choices: Choices
   limits: FlyerLimits
   onClose: () => void
   onChange: () => void
-  marketContext: string | null
+  onPublished: () => void
 }) {
   const cache = useQueryClient()
-  const navigate = useNavigate()
   const [record, setRecord] = useState(initial)
   const simpleUpload = !initial
-  const [fields, setFields] = useState(() => initialFields(initial, choices, marketContext))
+  const [fields, setFields] = useState(() => initialFields(initial))
   const [dates, setDates] = useState(() => initialDates(initial))
   const [picked, setPicked] = useState<PickedFile[]>([])
   const [preview, setPreview] = useState<PickedFile | FlyerFile>()
@@ -121,12 +99,6 @@ export function FlyerEditor({ client, initial, choices, limits, marketContext, o
   const today = saoPauloDay()
   const needsSchedule = dates.start > today
   const pastValidity = Boolean(dates.end && dates.end < today)
-  const missingMarket = !choices.markets.some(item => item.active && !item.deleted_at)
-  const market = choices.markets.find(item => item.id === fields.market)
-  const marketCity = choices.cities.find(item => item.id === market?.city_id)
-  const marketName = market ? [market.name, marketCity && optionLabel(marketCity)].filter(Boolean).join(' · ') : undefined
-  const hasMarket = Boolean(market?.active && !market.deleted_at && marketCity?.active && !marketCity.deleted_at &&
-    defaultCategory(choices, market.id))
   const confirmsPublication = confirmation === 'publish' || confirmation === 'schedule'
   const quickPublish = Boolean(picked.length && record?.status !== 'published' && !pastValidity)
   const fileLabel = simpleUpload ? (picked.length || stored.length ? 'Trocar arquivo' : 'Selecionar arquivo')
@@ -135,14 +107,7 @@ export function FlyerEditor({ client, initial, choices, limits, marketContext, o
   function selectDocuments(next: PickedFile[]) {
     setPicked(next)
     if (record || !next.length) return
-    const filename = next[0].name
-    const market = marketContext ?? findMarket(choices, filename)
-    setFields(previous => ({
-      ...previous,
-      title: titleFromFilename(filename) || 'Encarte de ofertas',
-      market,
-      category: defaultCategory(choices, market),
-    }))
+    setFields(previous => ({ ...previous, title: titleFromFilename(next[0].name) || 'Encarte de ofertas' }))
   }
 
   async function chooseFiles(selected: File[]) {
@@ -177,10 +142,6 @@ export function FlyerEditor({ client, initial, choices, limits, marketContext, o
       setError('Confira a data de início, a de término e a duração máxima.')
       return
     }
-    if ((operation === 'save' || releasing) && (!payload.category || simpleUpload && !hasMarket)) {
-      setError('O supermercado precisa ter um cadastro ativo antes de receber encartes.')
-      return
-    }
     setError(''); setMessage(''); setBusy(true)
     const steps = sending.length + 3
     const reportProgress = (value: number, label: string) => {
@@ -212,17 +173,13 @@ export function FlyerEditor({ client, initial, choices, limits, marketContext, o
         setMessage(upload.thumbnailFailures ? 'Originais guardados. Você pode regerar as miniaturas que falharam.' : 'Originais e miniaturas salvos.')
       } else if (!releasing) setMessage(operation === 'unpublish' ? 'Encarte despublicado.' : 'Encarte salvo.')
       if (releasing) {
-        void cache.invalidateQueries({ queryKey: ['public-catalog', choices.cities.find(item => item.id === updated.city_id)?.slug] })
+        void cache.invalidateQueries({ queryKey: ['public-catalog'] })
         setDates(initialDates(updated))
         setMessage(operation === 'publish' ? 'Encarte publicado.' : 'Encarte agendado.')
       }
       setConfirmation(undefined)
       onChange()
-      if ((sendAndRelease || simpleUpload) && operation === 'publish') {
-        const market = choices.markets.find(item => item.id === updated.supermarket_id)
-        const city = choices.cities.find(item => item.id === updated.city_id)
-        if (city?.slug && market?.slug) void navigate(`/${city.slug}/mercado/${market.slug}`)
-      }
+      if (simpleUpload && operation === 'publish') onPublished()
     } catch (reason) {
       const detail = flyerError(reason)
       setError(fileSaved && releasing ? `${detail} Os arquivos já estão salvos. Você pode tentar publicar de novo.` : detail)
@@ -302,7 +259,6 @@ export function FlyerEditor({ client, initial, choices, limits, marketContext, o
         <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-brand text-ink"><Upload aria-hidden="true" size={22} /></span>
         <div>
           <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{simpleUpload ? 'Novo encarte' : 'Editar encarte'}</h1>
-          {marketName && <p className="mt-1 text-sm">{marketName}</p>}
         </div>
       </header>
       {locked && <p role="alert" className="mt-4 rounded-lg bg-ice p-3">Este encarte está em processo de purga.</p>}
@@ -311,7 +267,7 @@ export function FlyerEditor({ client, initial, choices, limits, marketContext, o
       <form ref={formRef} className="mt-6 space-y-6" onSubmit={event => {
         event.preventDefault()
         if (!simpleUpload) void run('save')
-        else if ((picked.length || canPublish) && hasMarket) confirm('publish')
+        else if (picked.length || canPublish) confirm('publish')
       }}>
         <fieldset disabled={busy || locked} className="min-w-0 space-y-4">
           <legend className="mb-2 text-lg font-bold">Arquivo do encarte</legend>
@@ -344,14 +300,6 @@ export function FlyerEditor({ client, initial, choices, limits, marketContext, o
 
         <fieldset disabled={busy || locked} className="min-w-0 rounded-panel border border-ink/15 p-4 sm:p-5">
           <legend className="px-2 text-lg font-bold">Validade</legend>
-          {simpleUpload && !hasMarket && (missingMarket || Boolean(marketContext) || picked.length > 0) && (
-            <p className="mb-4 rounded-lg bg-ice p-3 text-sm">
-              {missingMarket ? 'Cadastre um supermercado para publicar.' : 'Abra o envio pelo supermercado para vincular este encarte.'}{' '}
-              <Link className="font-semibold underline underline-offset-4" to="/admin/supermercados">
-                {missingMarket ? 'Cadastrar supermercado' : 'Abrir supermercados'}
-              </Link>
-            </p>
-          )}
           <div className="grid gap-4 sm:grid-cols-2">
             {!simpleUpload && <label className="grid min-w-0 gap-1 text-sm font-semibold">Disponível a partir de
               <input className={inputClass} type="date" value={dates.start} onChange={e => editDates('start', e.target.value)} />
@@ -366,7 +314,7 @@ export function FlyerEditor({ client, initial, choices, limits, marketContext, o
 
         <div className="flex flex-wrap items-start gap-2">
           {simpleUpload && <button type="submit" className={primaryButton}
-            disabled={busy || locked || !hasMarket || (!picked.length && !canPublish)}>Publicar encarte</button>}
+            disabled={busy || locked || (!picked.length && !canPublish)}>Publicar encarte</button>}
           {!simpleUpload && quickPublish && <button type="button" className={primaryButton} disabled={busy || locked}
             onClick={() => confirm(needsSchedule ? 'schedule' : 'publish')}>{needsSchedule ? 'Enviar e agendar' : 'Enviar, publicar e ver supermercado'}</button>}
           {!simpleUpload && canPublish && record?.status !== 'published' && !pastValidity && (
@@ -399,7 +347,6 @@ export function FlyerEditor({ client, initial, choices, limits, marketContext, o
           {confirmsPublication && (
             <div className="mb-4 rounded-panel border border-ink/10 p-4">
               <p className="break-words font-bold">{fields.title.trim() || 'Encarte de ofertas'}</p>
-              <p className="mt-1 text-sm text-muted">{marketName}</p>
               {dates.end && <p className="mt-2 text-sm font-medium">{dates.start ? `De ${displayDay(dates.start)} até ${displayDay(dates.end)}` : `Disponível até ${displayDay(dates.end)}`}</p>}
             </div>
           )}
