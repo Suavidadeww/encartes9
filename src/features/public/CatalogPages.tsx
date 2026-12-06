@@ -101,7 +101,7 @@ function QuickCover({ card, today }: { card: CatalogFlyer; today: number }) {
     <div className="public-quick-cover">
       <p role="status" className="sr-only">Carregando encarte…</p>
       {card.cover_id && card.cover_width && card.cover_height && (card.thumbnail_480 || card.thumbnail_960) && Date.parse(card.valid_until) >= today && (
-        <img crossOrigin="anonymous" src={mediaUrl(card.cover_id, card.thumbnail_480 ? '480' : '960')} alt=""
+        <img crossOrigin="anonymous" src={mediaUrl(card.cover_id, card.thumbnail_960 ? '960' : '480')} alt=""
           width={card.cover_width} height={card.cover_height} decoding="async" />
       )}
     </div>

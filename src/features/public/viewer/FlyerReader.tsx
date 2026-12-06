@@ -192,7 +192,7 @@ export default function FlyerReader({ files, title, closeTo, quick = false }: {
   }
 
   const thumbnail = (!isPdf || page === 1) && (file.thumbnail_480 || file.thumbnail_960)
-    ? mediaUrl(file.id, file.thumbnail_480 ? '480' : '960') : null
+    ? mediaUrl(file.id, file.thumbnail_960 ? '960' : '480') : null
 
   return (
     <section ref={reader} className={`flyer-reader${expanded ? ' flyer-reader-expanded' : ''}`} aria-label={`Visualizador de ${title}`}>

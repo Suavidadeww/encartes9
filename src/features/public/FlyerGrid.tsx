@@ -10,17 +10,23 @@ const dateFormat = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-
 const sizes = '(min-width: 1280px) 285px, (min-width: 1024px) 23vw, (min-width: 768px) 31vw, 47vw'
 
 function FlyerCover({ card, priority }: { card: CatalogFlyer; priority: boolean }) {
-  const [attempt, setAttempt] = useState<'thumbnail' | 'original' | 'unavailable'>('thumbnail')
+  const [attempt, setAttempt] = useState<'thumbnail' | 'preview-only' | 'original' | 'unavailable'>('thumbnail')
   const id = card.cover_id
   const small = id && card.thumbnail_480 ? mediaUrl(id, '480') : null
   const large = id && card.thumbnail_960 ? mediaUrl(id, '960') : null
   const original = id && card.cover_mime_type?.startsWith('image/') ? mediaUrl(id, 'original') : null
+  const preview = large ?? small
   const source = attempt === 'unavailable' ? null :
-    attempt === 'original' ? original : small ?? large ?? original
-  const responsive = attempt === 'thumbnail' && small && large && card.cover_width
-    ? Array.from(new Map([
-      [Math.min(480, card.cover_width), small], [Math.min(960, card.cover_width), large],
-    ]), ([width, url]) => `${url} ${width}w`).join(', ')
+    attempt === 'original' ? original : preview ?? original
+  const candidates = new Map<number, string>()
+  const pixelWidth = card.cover_width ?? 0
+  if (attempt === 'thumbnail' && pixelWidth > 0) {
+    if (small) candidates.set(Math.min(480, pixelWidth), small)
+    if (large) candidates.set(Math.min(960, pixelWidth), large)
+    if (original && pixelWidth > Math.max(...candidates.keys(), 0)) candidates.set(pixelWidth, original)
+  }
+  const responsive = candidates.size > 1
+    ? Array.from(candidates, ([width, url]) => `${url} ${width}w`).join(', ')
     : undefined
 
   return (
@@ -31,7 +37,12 @@ function FlyerCover({ card, priority }: { card: CatalogFlyer; priority: boolean 
           alt={`Capa do encarte ${card.title}`}
           width={card.cover_width} height={card.cover_height}
           loading={priority ? "eager" : "lazy"} fetchPriority={priority ? "high" : "auto"} decoding="async" className="block h-auto w-full object-contain"
-          onError={() => setAttempt(original && source !== original ? 'original' : 'unavailable')}
+          onError={event => {
+            const failed = event.currentTarget.currentSrc || source
+            if (attempt === 'thumbnail' && failed === original && preview) setAttempt('preview-only')
+            else if (attempt === 'thumbnail' && original && failed !== original) setAttempt('original')
+            else setAttempt('unavailable')
+          }}
         />
       ) : (
         <div className="grid aspect-[2/3] content-center justify-items-center gap-2 p-2 text-center text-sm text-ink"

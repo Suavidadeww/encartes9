@@ -19,6 +19,14 @@ async function send(client: AdminSupabase, upload: z.infer<typeof target>, blob:
   if (error) throw new Error('Não foi possível enviar um dos arquivos.')
 }
 
+async function thumbnailBlob(canvas: HTMLCanvasElement, quality: number) {
+  for (const compression of [quality, 0.82, 0.7]) {
+    const blob = await canvasBlob(canvas, 'image/webp', compression)
+    if (blob.size <= 1024 * 1024) return blob
+  }
+  throw new Error('Miniatura acima do limite de tamanho.')
+}
+
 async function uploadThumbs(client: AdminSupabase, file: PickedFile, thumbs: z.infer<typeof prepared>['targets'][number]['thumbs']) {
   const large = await renderFlyerPage(file.blob, file.mime, 1, 960).catch(() => null)
   if (!large) return
@@ -27,11 +35,14 @@ async function uploadThumbs(client: AdminSupabase, file: PickedFile, thumbs: z.i
   small.width = Math.max(1, Math.round(large.width * ratio))
   small.height = Math.max(1, Math.round(large.height * ratio))
   const context = small.getContext('2d')
-  context?.drawImage(large, 0, 0, small.width, small.height)
+  if (context) {
+    context.imageSmoothingQuality = 'high'
+    context.drawImage(large, 0, 0, small.width, small.height)
+  }
   // Thumbnail failures must not reject a valid original.
   await Promise.allSettled([
-    canvasBlob(large, 'image/webp').then(blob => send(client, thumbs[960], blob, 'image/webp')),
-    context && canvasBlob(small, 'image/webp').then(blob => send(client, thumbs[480], blob, 'image/webp')),
+    thumbnailBlob(large, 0.95).then(blob => send(client, thumbs[960], blob, 'image/webp')),
+    context && thumbnailBlob(small, 0.91).then(blob => send(client, thumbs[480], blob, 'image/webp')),
   ])
 }
 

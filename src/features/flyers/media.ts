@@ -77,6 +77,7 @@ export async function renderFlyerPage(original: Blob, mime: FlyerMime, page: num
     const canvas = makeCanvas(Math.max(1, Math.round(image.width * scale)), Math.max(1, Math.round(image.height * scale)))
     const context = canvas.getContext('2d')
     if (!context) throw new Error('Prévia indisponível.')
+    context.imageSmoothingQuality = 'high'
     context.drawImage(image, 0, 0, canvas.width, canvas.height)
     return canvas
   } finally { image.close() }

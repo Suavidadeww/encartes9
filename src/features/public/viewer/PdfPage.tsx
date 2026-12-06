@@ -33,14 +33,34 @@ export function usePdfDocument(url: string | null, attempt: number) {
   return state?.url === url && state.attempt === attempt ? state : undefined
 }
 
+const maxCanvasPixels = 12_000_000
+const maxCanvasSide = 6144
+
+function displayDensity() {
+  const zoom = window.visualViewport?.scale ?? 1
+  const density = (window.devicePixelRatio || 1) * zoom
+  return Math.min(6, Math.max(1, Math.round(density * 4) / 4))
+}
+
 export function PdfPage({ pdf, page, width, label, onError, onReady, onRatio }: {
   pdf: PDFDocumentProxy; page: number; width: number; label: string; onError: () => void
   onReady: () => void; onRatio: (ratio: number) => void
 }) {
   const host = useRef<HTMLDivElement>(null)
+  const [density, setDensity] = useState(displayDensity)
+  useEffect(() => {
+    const viewport = window.visualViewport
+    const measure = () => setDensity(displayDensity())
+    window.addEventListener('resize', measure)
+    viewport?.addEventListener('resize', measure)
+    return () => {
+      window.removeEventListener('resize', measure)
+      viewport?.removeEventListener('resize', measure)
+    }
+  }, [])
   useEffect(() => {
     const container = host.current
-    if (!container || width <= 0) return
+    if (!container || width <= 1) return
     let active = true
     let task: RenderTask | undefined
     let rendered: HTMLCanvasElement | undefined
@@ -49,8 +69,11 @@ export function PdfPage({ pdf, page, width, label, onError, onReady, onRatio }: 
         if (!active) return
         const base = entry.getViewport({ scale: 1 })
         onRatio(base.width / base.height)
-        const ratio = Math.min(window.devicePixelRatio || 1, 2)
-        const scale = Math.min(width * ratio / base.width, 4096 / Math.max(base.width, base.height))
+        const scale = Math.min(
+          width * density / base.width,
+          Math.sqrt(maxCanvasPixels / (base.width * base.height)),
+          maxCanvasSide / Math.max(base.width, base.height),
+        )
         const viewport = entry.getViewport({ scale })
         const canvas = document.createElement('canvas')
         canvas.width = Math.ceil(viewport.width)
@@ -70,6 +93,6 @@ export function PdfPage({ pdf, page, width, label, onError, onReady, onRatio }: 
       window.clearTimeout(timer)
       if (!rendered) task?.cancel()
     }
-  }, [pdf, page, width, onError, onReady, onRatio])
+  }, [pdf, page, width, density, onError, onReady, onRatio])
   return <div ref={host} role="img" aria-label={label} />
 }

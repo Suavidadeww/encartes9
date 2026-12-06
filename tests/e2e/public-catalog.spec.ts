@@ -393,29 +393,36 @@ function readerPdf() {
     'trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n')
 }
 
-test('retries a PDF and draws only the active page using the local worker', async ({ page }) => {
-  await mockCatalog(page, 'pdf')
-  let requests = 0
-  await page.context().route(/public-flyer-media\?.*variant=original/, async route => {
-    requests++
-    await route.fulfill({ status: requests === 1 ? 503 : 200, contentType: 'application/pdf',
-      headers: { 'access-control-allow-origin': '*' }, body: readerPdf() })
+test.describe('PDF reader on a high-density display', () => {
+  test.use({ deviceScaleFactor: 3, viewport: { width: 390, height: 844 } })
+
+  test('retries a PDF and draws only the active page using the local worker', async ({ page }) => {
+    await mockCatalog(page, 'pdf')
+    let requests = 0
+    await page.context().route(/public-flyer-media\?.*variant=original/, async route => {
+      requests++
+      await route.fulfill({ status: requests === 1 ? 503 : 200, contentType: 'application/pdf',
+        headers: { 'access-control-allow-origin': '*' }, body: readerPdf() })
+    })
+    const worker = page.waitForEvent('worker', { predicate: item => item.url().includes('/assets/pdf.worker.min-') })
+    await page.goto(readerPath)
+    expect(new URL((await worker).url()).host).toBe(new URL(page.url()).host)
+    await expect(page.getByRole('alert')).toHaveText('Não foi possível carregar esta página do encarte.')
+    await page.getByRole('button', { name: 'Tentar novamente' }).click()
+    const paper = page.locator('.flyer-paper')
+    const canvas = paper.locator('canvas')
+    const pixel = () => canvas.evaluate((element: HTMLCanvasElement) => [...element.getContext('2d')!.getImageData(20, 20, 1, 1).data])
+    await expect(canvas).toBeVisible()
+    const density = await canvas.evaluate((element: HTMLCanvasElement) =>
+      element.width / element.getBoundingClientRect().width)
+    expect(density).toBeGreaterThanOrEqual(2.8)
+    expect(await pixel()).toEqual([255, 0, 0, 255])
+    await page.getByRole('button', { name: 'Próxima' }).click()
+    await expect(page.getByRole('img', { name: 'Página 2 de 2' })).toBeVisible()
+    await expect(canvas).toHaveCount(1)
+    expect(await pixel()).toEqual([0, 0, 255, 255])
+    expect(requests).toBe(2)
   })
-  const worker = page.waitForEvent('worker', { predicate: item => item.url().includes('/assets/pdf.worker.min-') })
-  await page.goto(readerPath)
-  expect(new URL((await worker).url()).host).toBe(new URL(page.url()).host)
-  await expect(page.getByRole('alert')).toHaveText('Não foi possível carregar esta página do encarte.')
-  await page.getByRole('button', { name: 'Tentar novamente' }).click()
-  const paper = page.locator('.flyer-paper')
-  const canvas = paper.locator('canvas')
-  const pixel = () => canvas.evaluate((element: HTMLCanvasElement) => [...element.getContext('2d')!.getImageData(20, 20, 1, 1).data])
-  await expect(canvas).toBeVisible()
-  expect(await pixel()).toEqual([255, 0, 0, 255])
-  await page.getByRole('button', { name: 'Próxima' }).click()
-  await expect(page.getByRole('img', { name: 'Página 2 de 2' })).toBeVisible()
-  await expect(canvas).toHaveCount(1)
-  expect(await pixel()).toEqual([0, 0, 255, 255])
-  expect(requests).toBe(2)
 })
 
 
