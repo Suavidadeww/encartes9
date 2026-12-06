@@ -53,7 +53,7 @@ async function openFlyers(page: Page, original?: Buffer, multipleMarkets = false
             width: 1100, height: 400, page_count: 1, sort_order: 0, thumb_paths: { 480: 'flyers/thumb480.webp', 960: 'flyers/thumb960.webp' } }] : []
         case 'write_flyer': {
           const input = request.postDataJSON()
-          expect(input.fields).toMatchObject({ category_id: categoryId, supermarket_id: marketId })
+          expect(input.fields).toMatchObject({ category_id: categoryId, supermarket_id: marketId, valid_from: null, valid_until: until })
           record = {
             id: flyerId, city_id: cityId, supermarket_id: marketId, category_id: input.fields.category_id,
             title: input.fields.title, slug: input.fields.slug, description: null,
@@ -99,18 +99,19 @@ test('preserves uploaded bytes and publishes with dates entered by hand', async 
   const uploaded = await openFlyers(page, original)
   await page.locator('input[type=file]').setInputFiles({ name: 'encarte.png', mimeType: 'image/png', buffer: original })
   await expect(page.getByText('encarte.png')).toBeVisible()
-  await page.getByText('Detalhes opcionais').click()
-  await expect(page.getByRole('textbox', { name: 'Título' })).toHaveValue('Encarte de ofertas')
-  await page.getByLabel('Disponível a partir de').fill(start)
+  await expect(page.getByText('Detalhes opcionais')).toHaveCount(0)
+  await expect(page.getByLabel('Disponível a partir de')).toHaveCount(0)
+  await expect(page.getByRole('combobox')).toHaveCount(0)
+  await expect(page.locator('input[type=file]')).not.toHaveAttribute('multiple', '')
+  await page.getByRole('button', { name: 'Publicar encarte' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.getByLabel('Disponível até').fill(until)
-  await expect(page.getByRole('combobox', { name: 'Supermercado' })).toHaveValue(marketId)
-  await expect(page.getByRole('combobox', { name: 'Categoria' })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Salvar encarte' }).click()
-  await expect(page.getByText('Originais e miniaturas salvos.')).toBeVisible()
+  await page.getByRole('button', { name: 'Publicar encarte' }).click()
+  const confirmation = page.getByRole('dialog')
+  await expect(confirmation.getByText('Encarte de ofertas', { exact: true })).toBeVisible()
+  await confirmation.getByRole('button', { name: 'Confirmar' }).click()
+  await expect(page).toHaveURL(/\/sao-jose\/mercado\/mercado-teste$/)
   expect(uploaded()).toBe(true)
-  await page.getByRole('button', { name: 'Publicar agora' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Confirmar' }).click()
-  await expect(page.getByText('Encarte publicado.')).toBeVisible()
   expect(analysisRequests).toEqual([])
 })
 
@@ -130,12 +131,11 @@ test('publishes two flyers with the same name and dates under different addresse
       await page.goto('/admin')
       await page.getByRole('link', { name: 'Adicionar encarte' }).click()
     }
-    await page.getByLabel('Selecionar arquivos').setInputFiles({ name: 'mercado-teste.png', mimeType: 'image/png', buffer: original })
-    await expect(page.getByRole('combobox', { name: 'Supermercado' })).toHaveValue(marketId)
-    await expect(page.getByRole('combobox', { name: 'Categoria' })).toHaveCount(0)
-    await page.getByLabel('Disponível a partir de').fill(start)
+    await page.getByLabel('Selecionar arquivo', { exact: true }).setInputFiles({ name: 'mercado-teste.png', mimeType: 'image/png', buffer: original })
+    await expect(page.getByRole('combobox')).toHaveCount(0)
+    await expect(page.locator('main header').getByText('Mercado teste · São José (SP)')).toBeVisible()
     await page.getByLabel('Disponível até').fill(until)
-    await page.getByRole('button', { name: 'Enviar, publicar e ver supermercado' }).click()
+    await page.getByRole('button', { name: 'Publicar encarte' }).click()
     const confirmation = page.getByRole('dialog')
     await confirmation.getByRole('button', { name: 'Confirmar' }).click()
     if (!index) {
@@ -176,4 +176,31 @@ test('rejects a disguised file and previews a real PDF with the local worker', a
   await expect(page.getByText('encarte.pdf')).toBeVisible()
   await page.getByRole('button', { name: 'Prévia' }).click()
   await expect(page.getByRole('dialog').getByRole('img', { name: 'Encarte, página 1' })).toBeVisible()
+})
+
+
+test('uses the originating supermarket for a single file with a generic name', async ({ page }) => {
+  const original = await sharp({ create: { width: 160, height: 240, channels: 3, background: '#356653' } }).png().toBuffer()
+  await openFlyers(page, original, true)
+  await page.getByLabel('Selecionar arquivo', { exact: true }).setInputFiles({ name: 'foto.png', mimeType: 'image/png', buffer: original })
+  await expect(page.getByRole('button', { name: 'Publicar encarte' })).toBeDisabled()
+  await page.getByRole('link', { name: 'Abrir supermercados' }).click()
+  await page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: /Mercado teste/i }) })
+    .getByRole('link', { name: 'Adicionar encarte' }).click()
+  await expect(page.locator('main header').getByText('Mercado teste · São José (SP)')).toBeVisible()
+  const input = page.getByLabel('Selecionar arquivo', { exact: true })
+  const dropped = await page.evaluateHandle(bytes => {
+    const data = new DataTransfer()
+    for (const name of ['foto.png', 'outro-mercado.png']) {
+      data.items.add(new File([new Uint8Array(bytes)], name, { type: 'image/png' }))
+    }
+    return data
+  }, Array.from(original))
+  await input.dispatchEvent('drop', { dataTransfer: dropped })
+  await expect(page.getByRole('alert')).toHaveText('Envie um encarte por vez, com a data de validade dele.')
+  await input.setInputFiles({ name: 'outro-mercado.png', mimeType: 'image/png', buffer: original })
+  await page.getByLabel('Disponível até').fill(until)
+  await page.getByRole('button', { name: 'Publicar encarte' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirmar' }).click()
+  await expect(page).toHaveURL(/\/sao-jose\/mercado\/mercado-teste$/)
 })

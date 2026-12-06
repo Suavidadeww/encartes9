@@ -38,9 +38,8 @@ function defaultCategory(choices: Choices, marketId: string) {
   return choices.categories.find(category => category.id === marketCategory && category.active && !category.deleted_at)?.id ?? ''
 }
 
-function initialFields(flyer: Flyer | null, choices: Choices): Fields {
-  const active = choices.markets.filter(market => market.active && !market.deleted_at)
-  const market = flyer?.supermarket_id ?? (active.length === 1 ? active[0].id : '')
+function initialFields(flyer: Flyer | null, choices: Choices, marketContext: string | null): Fields {
+  const market = flyer?.supermarket_id ?? (marketContext === null ? findMarket(choices, '') : marketContext)
   return {
     title: flyer?.title ?? '', slug: flyer?.slug ?? '', description: flyer?.description ?? '',
     market, category: flyer?.category_id ?? defaultCategory(choices, market),
@@ -82,19 +81,20 @@ function displayDay(day: string) {
   return day.split('-').reverse().join('/')
 }
 
-export function FlyerEditor({ client, initial, choices, limits, onClose, onChange, onRefreshChoices }: {
+export function FlyerEditor({ client, initial, choices, limits, marketContext, onClose, onChange }: {
   client: AdminSupabase
   initial: Flyer | null
   choices: Choices
   limits: FlyerLimits
   onClose: () => void
   onChange: () => void
-  onRefreshChoices: () => void
+  marketContext: string | null
 }) {
   const cache = useQueryClient()
   const navigate = useNavigate()
   const [record, setRecord] = useState(initial)
-  const [fields, setFields] = useState(() => initialFields(initial, choices))
+  const simpleUpload = !initial
+  const [fields, setFields] = useState(() => initialFields(initial, choices, marketContext))
   const [dates, setDates] = useState(() => initialDates(initial))
   const [picked, setPicked] = useState<PickedFile[]>([])
   const [preview, setPreview] = useState<PickedFile | FlyerFile>()
@@ -103,9 +103,6 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
   const [progress, setProgress] = useState<PublishProgress>()
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
-  const titleEdited = useRef(Boolean(initial))
-  const marketEdited = useRef(Boolean(initial))
-  const endInput = useRef<HTMLInputElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
 
   const files = useQuery({
@@ -125,30 +122,35 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
   const needsSchedule = dates.start > today
   const pastValidity = Boolean(dates.end && dates.end < today)
   const missingMarket = !choices.markets.some(item => item.active && !item.deleted_at)
-  const marketName = choices.markets.find(item => item.id === fields.market)?.name
+  const market = choices.markets.find(item => item.id === fields.market)
+  const marketCity = choices.cities.find(item => item.id === market?.city_id)
+  const marketName = market ? [market.name, marketCity && optionLabel(marketCity)].filter(Boolean).join(' · ') : undefined
+  const hasMarket = Boolean(market?.active && !market.deleted_at && marketCity?.active && !marketCity.deleted_at &&
+    defaultCategory(choices, market.id))
   const confirmsPublication = confirmation === 'publish' || confirmation === 'schedule'
   const quickPublish = Boolean(picked.length && record?.status !== 'published' && !pastValidity)
+  const fileLabel = simpleUpload ? (picked.length || stored.length ? 'Trocar arquivo' : 'Selecionar arquivo')
+    : stored.length ? 'Substituir arquivos' : 'Selecionar arquivos'
 
   function selectDocuments(next: PickedFile[]) {
     setPicked(next)
     if (record || !next.length) return
     const filename = next[0].name
-    const detectedMarket = findMarket(choices, filename)
-    const keepTitle = titleEdited.current
-    const keepMarket = marketEdited.current
-    setFields(previous => {
-      const market = keepMarket ? previous.market : detectedMarket
-      return {
-        ...previous,
-        title: keepTitle ? previous.title : titleFromFilename(filename) || 'Encarte de ofertas',
-        market,
-        category: defaultCategory(choices, market),
-      }
-    })
+    const market = marketContext ?? findMarket(choices, filename)
+    setFields(previous => ({
+      ...previous,
+      title: titleFromFilename(filename) || 'Encarte de ofertas',
+      market,
+      category: defaultCategory(choices, market),
+    }))
   }
 
   async function chooseFiles(selected: File[]) {
     if (!selected.length || busy || locked) return
+    if (simpleUpload && selected.length > 1) {
+      setError('Envie um encarte por vez, com a data de validade dele.')
+      return
+    }
     setBusy(true)
     setError('')
     try { selectDocuments(await selectFiles(selected, limits)) }
@@ -175,7 +177,7 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
       setError('Confira a data de início, a de término e a duração máxima.')
       return
     }
-    if ((operation === 'save' || releasing) && !payload.category) {
+    if ((operation === 'save' || releasing) && (!payload.category || simpleUpload && !hasMarket)) {
       setError('O supermercado precisa ter um cadastro ativo antes de receber encartes.')
       return
     }
@@ -216,7 +218,7 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
       }
       setConfirmation(undefined)
       onChange()
-      if (sendAndRelease && operation === 'publish') {
+      if ((sendAndRelease || simpleUpload) && operation === 'publish') {
         const market = choices.markets.find(item => item.id === updated.supermarket_id)
         const city = choices.cities.find(item => item.id === updated.city_id)
         if (city?.slug && market?.slug) void navigate(`/${city.slug}/mercado/${market.slug}`)
@@ -276,7 +278,17 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
   }
 
   function confirm(operation: Confirmation) {
-    if ((operation === 'publish' || operation === 'schedule') && !formRef.current?.reportValidity()) return
+    if (operation === 'publish' || operation === 'schedule') {
+      if (!formRef.current?.reportValidity()) return
+      if (!dates.end) {
+        setError('Informe a data de validade do encarte.')
+        return
+      }
+      if (!validityInRange({ valid_from: dates.start || null, valid_until: dates.end, confidence: 0, evidence: '' }, today, limits.max_validity_days)) {
+        setError('Confira a data de início, a de término e a duração máxima.')
+        return
+      }
+    }
     setError('')
     setConfirmation(operation)
   }
@@ -288,12 +300,19 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
       </button>
       <header className="contrast-surface flex items-center gap-4 rounded-panel p-5 sm:p-6">
         <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-brand text-ink"><Upload aria-hidden="true" size={22} /></span>
-        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{record ? 'Editar encarte' : 'Novo encarte'}</h1>
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{simpleUpload ? 'Novo encarte' : 'Editar encarte'}</h1>
+          {marketName && <p className="mt-1 text-sm">{marketName}</p>}
+        </div>
       </header>
       {locked && <p role="alert" className="mt-4 rounded-lg bg-ice p-3">Este encarte está em processo de purga.</p>}
       {message && <p role="status" className="mt-4 rounded-lg bg-ice p-3">{message}</p>}
       {error && !confirmation && <p role="alert" className="mt-4 text-red-800">{error}</p>}
-      <form ref={formRef} className="mt-6 space-y-6" onSubmit={event => void run('save', event)}>
+      <form ref={formRef} className="mt-6 space-y-6" onSubmit={event => {
+        event.preventDefault()
+        if (!simpleUpload) void run('save')
+        else if ((picked.length || canPublish) && hasMarket) confirm('publish')
+      }}>
         <fieldset disabled={busy || locked} className="min-w-0 space-y-4">
           <legend className="mb-2 text-lg font-bold">Arquivo do encarte</legend>
           <label className="relative grid cursor-pointer justify-items-center gap-2 rounded-panel border-2 border-dashed border-ink/35 bg-ice px-4 py-6 text-center hover:border-ink focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink sm:py-8"
@@ -303,10 +322,10 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
               void chooseFiles(Array.from(event.dataTransfer.files))
             }}>
             <Upload aria-hidden="true" size={26} />
-            <span className="font-semibold">{stored.length ? 'Substituir arquivos' : 'Selecionar arquivos'}</span>
-            <span className="text-sm text-muted">Arraste um PDF ou imagens JPG, PNG ou WebP.</span>
-            <input className="absolute inset-0 h-full w-full cursor-pointer opacity-0" type="file" aria-label={stored.length ? 'Substituir arquivos' : 'Selecionar arquivos'}
-              aria-describedby="flyer-file-limits" accept=".pdf,.jpg,.jpeg,.png,.webp" multiple onChange={event => {
+            <span className="font-semibold">{fileLabel}</span>
+            <span className="text-sm text-muted">{simpleUpload ? 'Arraste um PDF ou uma imagem JPG, PNG ou WebP.' : 'Arraste um PDF ou imagens JPG, PNG ou WebP.'}</span>
+            <input className="absolute inset-0 h-full w-full cursor-pointer opacity-0" type="file" aria-label={fileLabel}
+              aria-describedby="flyer-file-limits" accept=".pdf,.jpg,.jpeg,.png,.webp" multiple={!simpleUpload} onChange={event => {
                 const selected = Array.from(event.target.files ?? [])
                 event.target.value = ''
                 void chooseFiles(selected)
@@ -324,74 +343,41 @@ export function FlyerEditor({ client, initial, choices, limits, onClose, onChang
         </fieldset>
 
         <fieldset disabled={busy || locked} className="min-w-0 rounded-panel border border-ink/15 p-4 sm:p-5">
-          <legend className="px-2 text-lg font-bold">Confira os dados</legend>
-          {!record && missingMarket && (
-            <div className="mb-4 space-y-2 rounded-lg bg-ice p-3 text-sm">
-              <p>Cadastre um supermercado para salvar o encarte. Você pode manter o arquivo nesta aba.</p>
-              <div className="flex flex-wrap gap-2">
-                {missingMarket && <Link target="_blank" rel="noopener" className={`${secondaryButton} inline-flex items-center`} to="/admin/supermercados">Cadastrar supermercado <span className="sr-only">(nova aba)</span></Link>}
-                <button type="button" className={secondaryButton} onClick={onRefreshChoices}>Atualizar opções</button>
-              </div>
-            </div>
+          <legend className="px-2 text-lg font-bold">Validade</legend>
+          {simpleUpload && !hasMarket && (missingMarket || Boolean(marketContext) || picked.length > 0) && (
+            <p className="mb-4 rounded-lg bg-ice p-3 text-sm">
+              {missingMarket ? 'Cadastre um supermercado para publicar.' : 'Abra o envio pelo supermercado para vincular este encarte.'}{' '}
+              <Link className="font-semibold underline underline-offset-4" to="/admin/supermercados">
+                {missingMarket ? 'Cadastrar supermercado' : 'Abrir supermercados'}
+              </Link>
+            </p>
           )}
           <div className="grid gap-4 sm:grid-cols-2">
-            <label className="grid min-w-0 gap-1 text-sm font-semibold sm:col-span-2">Supermercado
-              <select className={inputClass} value={fields.market} required disabled={Boolean(record)}
-                onChange={event => {
-                  const market = event.target.value
-                  marketEdited.current = true
-                  setFields({ ...fields, market, category: defaultCategory(choices, market) })
-                }}>
-                <option value="">Selecione</option>
-                {choices.markets.filter(item => (item.active && !item.deleted_at) || item.id === fields.market).map(item => {
-                  const city = choices.cities.find(city => city.id === item.city_id)
-                  return <option key={item.id} value={item.id}>{item.name}{city ? ` · ${optionLabel(city)}` : ''}</option>
-                })}
-              </select>
-            </label>
-            <label className="grid min-w-0 gap-1 text-sm font-semibold">Disponível a partir de
+            {!simpleUpload && <label className="grid min-w-0 gap-1 text-sm font-semibold">Disponível a partir de
               <input className={inputClass} type="date" value={dates.start} onChange={e => editDates('start', e.target.value)} />
-            </label>
+            </label>}
             <label className="grid min-w-0 gap-1 text-sm font-semibold">Disponível até
-              <input className={inputClass} ref={endInput} type="date" value={dates.end} onChange={e => editDates('end', e.target.value)} />
+              <input className={inputClass} type="date" required={simpleUpload} min={simpleUpload ? today : undefined}
+                value={dates.end} onChange={e => editDates('end', e.target.value)} />
             </label>
           </div>
           {(expired || pastValidity) && <p className="mt-3 text-sm text-amber-900">O encarte está vencido.</p>}
-          <details className="mt-4 border-t border-ink/10 pt-3">
-            <summary className="min-h-8 cursor-pointer text-sm font-semibold">Detalhes opcionais</summary>
-            <div className="mt-3 grid gap-4">
-              <label className="grid min-w-0 gap-1 text-sm font-semibold">Título
-                <input className={inputClass} value={fields.title} maxLength={160} onChange={event => {
-                  titleEdited.current = true
-                  setFields({ ...fields, title: event.target.value })
-                }} />
-              </label>
-              <label className="grid min-w-0 gap-1 text-sm font-semibold">Endereço na URL
-                <input className={inputClass} value={fields.slug} maxLength={140} readOnly={Boolean(record && record.status !== 'draft')}
-                  placeholder="Gerado automaticamente" onChange={e => setFields({ ...fields, slug: e.target.value })} />
-              </label>
-              <label className="grid min-w-0 gap-1 text-sm font-semibold">Descrição
-                <textarea className={inputClass} rows={3} maxLength={2000} value={fields.description} onChange={e => setFields({ ...fields, description: e.target.value })} />
-              </label>
-              {record?.status === 'published' && !expired && dates.end && (
-                <div><button type="button" className={secondaryButton} onClick={() => endInput.current?.focus()}>Renovar</button></div>
-              )}
-            </div>
-          </details>
         </fieldset>
 
         <div className="flex flex-wrap items-start gap-2">
-          {quickPublish && <button type="button" className={primaryButton} disabled={busy || locked}
+          {simpleUpload && <button type="submit" className={primaryButton}
+            disabled={busy || locked || !hasMarket || (!picked.length && !canPublish)}>Publicar encarte</button>}
+          {!simpleUpload && quickPublish && <button type="button" className={primaryButton} disabled={busy || locked}
             onClick={() => confirm(needsSchedule ? 'schedule' : 'publish')}>{needsSchedule ? 'Enviar e agendar' : 'Enviar, publicar e ver supermercado'}</button>}
-          {canPublish && record?.status !== 'published' && !pastValidity && (
+          {!simpleUpload && canPublish && record?.status !== 'published' && !pastValidity && (
             <button type="button" className={primaryButton} disabled={busy} onClick={() => confirm(needsSchedule ? 'schedule' : 'publish')}>
               {needsSchedule ? 'Agendar' : 'Publicar agora'}
             </button>
           )}
-          <button type="submit" className={quickPublish || (canPublish && record?.status !== 'published' && !pastValidity) ? secondaryButton : primaryButton} disabled={busy || locked}>
+          {!simpleUpload && <button type="submit" className={quickPublish || (canPublish && record?.status !== 'published' && !pastValidity) ? secondaryButton : primaryButton} disabled={busy || locked}>
             {busy ? 'Processando…' : record?.status === 'published' ? 'Salvar alterações' : 'Salvar encarte'}
-          </button>
-          {record && !locked && (
+          </button>}
+          {!simpleUpload && record && !locked && (
             <details className="group">
               <summary className={`${secondaryButton} flex cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden`}>
                 Mais ações <ChevronDown aria-hidden="true" size={15} className="group-open:rotate-180" />

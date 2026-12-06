@@ -39,16 +39,17 @@ export function FlyersPage({ client, scope }: { client: AdminSupabase; scope: st
   const total = flyers.data?.total ?? 0
   const [now] = useState(Date.now)
   if ((editing || adding) && choices.data) {
-    return <FlyerEditor client={client} initial={editing ?? null} limits={choices.data.limits} choices={choices.data.options}
+    const marketContext = adding ? parameters.get('mercado') : null
+    return <FlyerEditor key={editing?.id ?? marketContext ?? 'novo'} marketContext={marketContext} client={client} initial={editing ?? null} limits={choices.data.limits} choices={choices.data.options}
       onClose={() => {
         setEditing(undefined)
         if (adding) {
           const next = new URLSearchParams(parameters)
           next.delete('novo')
+          next.delete('mercado')
           setParameters(next, { replace: true })
         }
-      }} onChange={() => void cache.invalidateQueries({ queryKey: ['admin-flyers', scope] })}
-      onRefreshChoices={() => void choices.refetch()} />
+      }} onChange={() => void cache.invalidateQueries({ queryKey: ['admin-flyers', scope] })} />
   }
 
   return (
@@ -57,6 +58,7 @@ export function FlyersPage({ client, scope }: { client: AdminSupabase; scope: st
         <h1 className="text-3xl font-bold tracking-tight">Encartes</h1>
         <button type="button" className={primaryButton} disabled={choices.isError} onClick={() => {
           const next = new URLSearchParams(parameters)
+          next.delete('mercado')
           next.set('novo', '1')
           setParameters(next)
         }}>Novo encarte</button>

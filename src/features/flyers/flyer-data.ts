@@ -39,8 +39,8 @@ export type FlyerOperation = 'save' | 'publish' | 'schedule' | 'unpublish' | 'ar
 
 const errors: Record<string, string> = {
   invalid_flyer_fields: 'Preencha o título e use um endereço válido.',
-  invalid_supermarket: 'Selecione um supermercado válido.',
-  invalid_category: 'Selecione uma categoria válida.',
+  invalid_supermarket: 'Abra o envio por um supermercado ativo.',
+  invalid_category: 'Confira o cadastro do supermercado.',
   invalid_publication_dates: 'Confira as datas e se o início corresponde à publicação ou ao agendamento.',
   invalid_validity_range: 'Confira o intervalo de validade e o limite de dias.',
   requires_valid_files: 'Envie os arquivos antes de publicar ou agendar.',
@@ -52,7 +52,7 @@ export function flyerError(error: unknown) {
   if (error instanceof Error) return error.message
   if (error && typeof error === 'object') {
     if ('message' in error && typeof error.message === 'string' && errors[error.message]) return errors[error.message]
-    if ('code' in error && error.code === '23505') return 'Este endereço já está em uso. Apague o endereço em Detalhes opcionais para gerar outro.'
+    if ('code' in error && error.code === '23505') return 'O endereço gerado já está em uso. Reabra o envio para gerar outro.'
   }
   return 'Não foi possível concluir a operação.'
 }
