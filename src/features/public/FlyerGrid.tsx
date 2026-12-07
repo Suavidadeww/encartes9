@@ -2,9 +2,11 @@ import { useEffect, useId, useState } from 'react'
 import { CalendarDays, FileText, Layers } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { catalogConfigured, loadCatalog, mediaUrl } from './catalog-api'
+import { catalogConfigured, mediaUrl } from './catalog-api'
 import type { CatalogFlyer } from './catalog-api'
 import { updateParams } from './catalog-state'
+import { flyerCatalogQuery, flyerPath } from './quick-flyer-state'
+import type { FlyerGallery } from './quick-flyer-state'
 
 const dateFormat = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' })
 const sizes = '(min-width: 1280px) 285px, (min-width: 1024px) 23vw, (min-width: 768px) 31vw, 47vw'
@@ -55,19 +57,20 @@ function FlyerCover({ card, priority }: { card: CatalogFlyer; priority: boolean 
   )
 }
 
-function FlyerCard({ card, coversOnly, priority }: { card: CatalogFlyer; coversOnly: boolean; priority: boolean }) {
+function FlyerCard({ card, gallery, priority }: { card: CatalogFlyer; gallery?: FlyerGallery; priority: boolean }) {
+  const coversOnly = Boolean(gallery)
   const Heading = coversOnly ? 'h2' : 'h3'
   const titleId = useId()
   const location = useLocation()
   const navigate = useNavigate()
-  const href = `/${card.city_slug}/encarte/${card.slug}`
+  const href = flyerPath(card)
   return (
     <article className={`public-card${coversOnly ? ' public-card-cover-only' : ''}`}>
       <Link className="public-card-link" aria-labelledby={titleId} to={href} onClick={event => {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
           (!coversOnly && !window.matchMedia('(max-width: 767px), (pointer: coarse)').matches)) return
         event.preventDefault()
-        void navigate(href, { state: { quickFlyer: { background: location, card } } })
+        void navigate(href, { state: { quickFlyer: { background: location, card, gallery } } })
       }}>
         <FlyerCover key={card.cover_id ?? card.id} card={card} priority={priority} />
         <Heading id={titleId} className={coversOnly ? 'sr-only' : 'public-card-title'}>{card.title}</Heading>
@@ -113,16 +116,14 @@ export function ErrorPanel({ text, retry }: { text: string; retry: () => void })
   )
 }
 
-export function FlyerGrid({ city, market, page, term, category, params, pathname, onClear }: {
-  city: string; market?: string; page: number; term?: string; category?: string;
-  params: URLSearchParams; pathname: string; onClear?: () => void
+export function FlyerGrid({ city, market, page, params, pathname }: {
+  city: string; market?: string; page: number; params: URLSearchParams; pathname: string
 }) {
   const [clock, setClock] = useState(Date.now)
   const query = useQuery({
-    queryKey: ['public-catalog', city, market ?? '', term ?? '', category ?? '', page],
-    queryFn: ({ signal }) => loadCatalog({ city, market, page, term, category }, signal),
+    ...flyerCatalogQuery(city, page, market),
     enabled: catalogConfigured && Boolean(city),
-    retry: false, staleTime: 10_000,
+    retry: false,
   })
   const { refetch } = query
   useEffect(() => {
@@ -135,7 +136,7 @@ export function FlyerGrid({ city, market, page, term, category, params, pathname
   }, [query.data, clock, refetch])
 
   const items = query.data?.rows.filter(item => Date.parse(item.valid_until) >= clock) ?? []
-  const filters = Boolean(term || category)
+  const gallery = market ? undefined : { city, page, items, hasMore: query.data?.hasMore ?? false }
   const previous = page > 1
 
   return (
@@ -147,13 +148,12 @@ export function FlyerGrid({ city, market, page, term, category, params, pathname
         <ErrorPanel text="Não foi possível carregar os encartes." retry={() => void query.refetch()} />
       ) : items.length ? (
         <div className="public-grid">
-          {items.map((card, index) => <FlyerCard key={card.id} card={card} coversOnly={!market} priority={index === 0} />)}
+          {items.map((card, index) => <FlyerCard key={card.id} card={card} gallery={gallery} priority={index === 0} />)}
         </div>
       ) : (
         <div className="public-message">
           <FileText aria-hidden="true" size={25} />
-          <p className="font-semibold">{filters ? 'Nenhum encarte corresponde à busca.' : 'Nenhum encarte vigente no momento.'}</p>
-          {filters && onClear && <button type="button" className="public-button public-button-primary" onClick={onClear}>Limpar filtros</button>}
+          <p className="font-semibold">Nenhum encarte vigente no momento.</p>
         </div>
       )}
       {query.isSuccess && (previous || query.data.hasMore) && (

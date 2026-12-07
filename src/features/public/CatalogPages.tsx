@@ -108,7 +108,7 @@ function QuickCover({ card, today }: { card: CatalogFlyer; today: number }) {
   )
 }
 
-export function FlyerEntryPage({ preview }: { preview?: CatalogFlyer } = {}) {
+export function FlyerEntryPage({ preview, onSwipe }: { preview?: CatalogFlyer; onSwipe?: (direction: -1 | 1) => void } = {}) {
   const offline = useOffline()
   const { cidade, slug } = useParams()
   const valid = validSlug(cidade) && validSlug(slug)
@@ -156,7 +156,7 @@ export function FlyerEntryPage({ preview }: { preview?: CatalogFlyer } = {}) {
       {!preview && record.description && <p className="mt-3 max-w-prose whitespace-pre-wrap">{record.description}</p>}
       {item.files.length ? (
         <Suspense fallback={preview ? <QuickCover card={preview} today={today} /> : <p role="status" className="mt-6">Carregando visualizador…</p>}>
-          <FlyerReader key={record.id} files={item.files} title={record.title} quick={Boolean(preview)} closeTo={backTo} />
+          <FlyerReader key={record.id} files={item.files} title={record.title} quick={Boolean(preview)} onSwipe={onSwipe} closeTo={backTo} />
         </Suspense>
       ) : <p className="mt-6">O arquivo está indisponível.</p>}
     </main>

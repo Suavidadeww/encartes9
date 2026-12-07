@@ -19,6 +19,6 @@
   ],
   "shortcuts": [
     { "name": "Encartes de hoje", "url": "/", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Buscar mercado", "url": "/?focus=search", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
+    { "name": "Ver encartes", "url": "/?source=pwa", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }

@@ -41,17 +41,17 @@ function Preferences({ value, onSave, onClose }: {
   )
 }
 
-export function AdConsent({ children }: { children: ReactNode }) {
+export function AdConsent({ children, active = true }: { children: ReactNode; active?: boolean }) {
   const [consent, setConsent] = useState(readConsent)
   const [open, setOpen] = useState(false)
   const [now, setNow] = useState(Date.now)
   const config = useQuery({
     queryKey: ['public-ad-config'], queryFn: ({ signal }) => loadAdConfig(signal),
-    enabled: catalogConfigured, staleTime: 60_000, refetchInterval: 60_000, retry: false,
+    enabled: active && catalogConfigured, staleTime: 60_000, refetchInterval: 60_000, retry: false,
   })
   const campaigns = useQuery({
     queryKey: ['public-ad-campaigns'], queryFn: ({ signal }) => loadCampaigns(signal),
-    enabled: catalogConfigured, staleTime: 30_000, refetchInterval: 60_000, retry: false,
+    enabled: active && catalogConfigured, staleTime: 30_000, refetchInterval: 60_000, retry: false,
   })
 
   useEffect(() => {
@@ -81,7 +81,7 @@ export function AdConsent({ children }: { children: ReactNode }) {
   }
 
   const visible = (campaigns.data ?? []).filter(campaign => Date.parse(campaign.ends_at) >= now)
-  const ask = !consent && Boolean(catalogConfigured || config.data?.enabled || visible.length)
+  const ask = active && !consent && Boolean(catalogConfigured || config.data?.enabled || visible.length)
   const refuse = () => choose({ google: false, clicks: false, analytics: false })
 
   return (

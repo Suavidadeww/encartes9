@@ -92,7 +92,7 @@ test('waits for the reader to be opened before offering installation and remembe
     })
   }
   await page.goto('/')
-  await expect(page.getByRole('heading', { name: 'Encartes disponíveis' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Todos os encartes de todos os mercados' })).toBeVisible()
   await offer()
   await expect(page.getByRole('button', { name: 'Instalar', exact: true })).toHaveCount(0)
   await page.goto(url)

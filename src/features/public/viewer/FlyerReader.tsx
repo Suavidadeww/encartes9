@@ -9,9 +9,10 @@ import './reader.css'
 
 const clampZoom = (value: number) => Math.min(4, Math.max(0.5, value))
 type Point = { x: number; y: number }
+type Swipe = { id: number; start: Point; axis?: 'horizontal' | 'vertical' }
 
-export default function FlyerReader({ files, title, closeTo, quick = false }: {
-  files: PublicFlyerFile[]; title: string; closeTo: string; quick?: boolean
+export default function FlyerReader({ files, title, closeTo, quick = false, onSwipe }: {
+  files: PublicFlyerFile[]; title: string; closeTo: string; quick?: boolean; onSwipe?: (direction: -1 | 1) => void
 }) {
   const navigate = useNavigate()
   const reader = useRef<HTMLElement>(null)
@@ -19,6 +20,7 @@ export default function FlyerReader({ files, title, closeTo, quick = false }: {
   const box = useRef<HTMLDivElement>(null)
   const fullButton = useRef<HTMLButtonElement>(null)
   const pointers = useRef(new Map<number, Point>())
+  const swipe = useRef<Swipe>()
   const zoomValue = useRef(1)
   const anchor = useRef<{ x: number; y: number; fx: number; fy: number }>()
   const [index, setIndex] = useState(0)
@@ -47,8 +49,7 @@ export default function FlyerReader({ files, title, closeTo, quick = false }: {
   const pdf = usePdfDocument(isPdf ? url : null, attempt)
   const aspect = ratio?.key === key ? ratio.value : file.width / file.height
   const full = nativeFull || expanded
-  const nativeScroll = quick && fit === 'width' && zoom <= 1 && !full
-  const available = Math.max(1, bounds.width - (nativeScroll ? 0 : 24))
+  const available = Math.max(1, bounds.width - (quick ? 0 : 24))
   const width = Math.max(1, Math.round((fit === 'height' ? Math.min(available, Math.max(1, bounds.height - 24) * aspect) : available) * zoom))
   const label = `Página ${index + 1} de ${total}`
   const error = failed === key || pdf?.error
@@ -99,7 +100,7 @@ export default function FlyerReader({ files, title, closeTo, quick = false }: {
     viewport.current.scrollLeft += picture.left + point.fx * picture.width - point.x
     viewport.current.scrollTop += picture.top + point.fy * picture.height - point.y
     anchor.current = undefined
-  }, [width])
+  }, [width, zoom])
 
   const leave = useCallback(() => { void navigate(closeTo) }, [navigate, closeTo])
   const exitFull = useCallback(() => {
@@ -128,6 +129,7 @@ export default function FlyerReader({ files, title, closeTo, quick = false }: {
         if (full) exitFull()
         else leave()
       } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        if (quick && onSwipe) return
         changePage(event.key === 'ArrowRight' ? 1 : -1)
       } else if (event.key === '+' || event.key === '=' || event.key === '-') {
         changeZoom(zoomValue.current * (event.key === '-' ? 1 / 1.25 : 1.25))
@@ -136,7 +138,7 @@ export default function FlyerReader({ files, title, closeTo, quick = false }: {
     }
     document.addEventListener('keydown', keyDown)
     return () => document.removeEventListener('keydown', keyDown)
-  }, [changePage, changeZoom, expanded, exitFull, full, leave, quick])
+  }, [changePage, changeZoom, expanded, exitFull, full, leave, onSwipe, quick])
 
   async function fullscreen() {
     if (full) { exitFull(); return }
@@ -151,7 +153,12 @@ export default function FlyerReader({ files, title, closeTo, quick = false }: {
   function pointerDown(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return
     if (event.pointerType === 'mouse' && event.target === event.currentTarget) return
-    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    const point = { x: event.clientX, y: event.clientY }
+    pointers.current.set(event.pointerId, point)
+    if (pointers.current.size > 1) swipe.current = undefined
+    else if (onSwipe && event.pointerType !== 'mouse' && zoomValue.current <= 1) {
+      swipe.current = { id: event.pointerId, start: point }
+    }
     event.currentTarget.setPointerCapture(event.pointerId)
   }
   function pointerMove(event: PointerEvent<HTMLDivElement>) {
@@ -167,6 +174,13 @@ export default function FlyerReader({ files, title, closeTo, quick = false }: {
           { x: (after.x + other.x) / 2, y: (after.y + other.y) / 2 })
       }
     } else {
+      const gesture = swipe.current
+      if (gesture?.id === event.pointerId) {
+        const x = Math.abs(after.x - gesture.start.x)
+        const y = Math.abs(after.y - gesture.start.y)
+        if (!gesture.axis && Math.max(x, y) >= 12) gesture.axis = x > y * 1.35 ? 'horizontal' : 'vertical'
+        if (gesture.axis !== 'vertical') return
+      }
       const element = event.currentTarget
       const previousTop = element.scrollTop
       const movement = before.y - after.y
@@ -183,6 +197,12 @@ export default function FlyerReader({ files, title, closeTo, quick = false }: {
   }
   function pointerEnd(event: PointerEvent<HTMLDivElement>) {
     pointers.current.delete(event.pointerId)
+    const gesture = swipe.current
+    if (gesture?.id !== event.pointerId) return
+    swipe.current = undefined
+    if (event.type !== 'pointerup' || gesture.axis !== 'horizontal') return
+    const distance = event.clientX - gesture.start.x
+    if (Math.abs(distance) >= 55) onSwipe?.(distance < 0 ? 1 : -1)
   }
   function adjust(mode: 'width' | 'height') {
     setFit(mode)
@@ -225,10 +245,10 @@ export default function FlyerReader({ files, title, closeTo, quick = false }: {
         <>
           {ready !== key && <progress className={quick ? 'sr-only' : 'flyer-progress'} aria-label="Carregamento da página" max={100}
             value={pdf?.progress && pdf.progress < 100 ? pdf.progress : undefined} />}
-          <div className={`flyer-viewport contrast-surface${nativeScroll ? ' flyer-viewport-native' : ''}`} ref={viewport} tabIndex={0} role="region" aria-label="Área de leitura"
-            onPointerDown={nativeScroll ? undefined : pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd}
+          <div className={`flyer-viewport contrast-surface${quick ? ' flyer-viewport-quick' : ''}`} ref={viewport} tabIndex={0} role="region" aria-label="Área de leitura"
+            onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd}
             onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd}>
-            <div key={key} ref={box} className="flyer-paper" style={{ width, aspectRatio: aspect }}>
+            <div key={key} ref={box} className="flyer-paper" style={{ width: bounds.width ? width : '100%', aspectRatio: aspect }}>
               {thumbnail && ready !== key && <img crossOrigin="anonymous" className="flyer-placeholder" src={thumbnail} alt="" draggable={false} />}
               {isPdf ? pdf?.pdf && <PdfPage pdf={pdf.pdf} page={page} width={width} label={label}
                 onError={markError} onReady={markReady} onRatio={markRatio} /> : (

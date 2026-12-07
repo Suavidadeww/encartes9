@@ -171,34 +171,38 @@ test('blocks editors from plans, subscriptions and finance', async ({ page }) =>
 })
 
 
-test('shows commercial profile only while the public plan benefit is available', async ({ page }) => {
-  let enabled = false
-  await page.route('https://encarte-test.supabase.co/**', async route => {
-    const url = new URL(route.request().url())
-    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }
-    if (route.request().method() === 'OPTIONS') { await route.fulfill({ headers, status: 204 }); return }
-    switch (url.pathname.split('/').at(-1)) {
-      case 'public_supermarkets_v':
-        await route.fulfill({ headers, json: [{ id: market, name: 'Mercado Teste', slug: 'mercado-teste', city_slug: 'castro',
-          city_name: 'Castro', state: 'PR', address: null, phone: null, whatsapp: null, website_url: null, description: null }] })
-        return
-      case 'public_market_commercial':
-        expect(url.searchParams.get('target')).toBe(market)
-        await route.fulfill({ headers, json: enabled ? { commercial_page: true, commercial_text: 'Serviços do Mercado Teste' } : null })
-        return
-      case 'public_adsense': await route.fulfill({ headers, json: null }); return
-      default: await route.fulfill({ headers, json: [] })
-    }
-  })
-  const pathname = '/castro/mercado/mercado-teste'
-  const profile = page.getByRole('heading', { name: 'Página comercial' })
-  const first = page.waitForResponse(response => response.url().includes('/rpc/public_market_commercial'))
-  await page.goto(pathname)
-  await first
-  await expect(profile).toHaveCount(0)
-  enabled = true
-  await page.reload()
-  await expect(profile).toBeVisible()
-  await expect(page.getByText('Serviços do Mercado Teste')).toBeVisible()
-})
+test.describe('public commercial profile', () => {
+  // This test changes the mocked API response across a reload.
+  test.use({ serviceWorkers: 'block' })
 
+  test('shows commercial profile only while the public plan benefit is available', async ({ page }) => {
+    let enabled = false
+    await page.route('https://encarte-test.supabase.co/**', async route => {
+      const url = new URL(route.request().url())
+      const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }
+      if (route.request().method() === 'OPTIONS') { await route.fulfill({ headers, status: 204 }); return }
+      switch (url.pathname.split('/').at(-1)) {
+        case 'public_supermarkets_v':
+          await route.fulfill({ headers, json: [{ id: market, name: 'Mercado Teste', slug: 'mercado-teste', city_slug: 'castro',
+            city_name: 'Castro', state: 'PR', address: null, phone: null, whatsapp: null, website_url: null, description: null }] })
+          return
+        case 'public_market_commercial':
+          expect(url.searchParams.get('target')).toBe(market)
+          await route.fulfill({ headers, json: enabled ? { commercial_page: true, commercial_text: 'Serviços do Mercado Teste' } : null })
+          return
+        case 'public_adsense': await route.fulfill({ headers, json: null }); return
+        default: await route.fulfill({ headers, json: [] })
+      }
+    })
+    const pathname = '/castro/mercado/mercado-teste'
+    const profile = page.getByRole('heading', { name: 'Página comercial' })
+    const first = page.waitForResponse(response => response.url().includes('/rpc/public_market_commercial'))
+    await page.goto(pathname)
+    await first
+    await expect(profile).toHaveCount(0)
+    enabled = true
+    await page.reload()
+    await expect(profile).toBeVisible()
+    await expect(page.getByText('Serviços do Mercado Teste')).toBeVisible()
+  })
+})

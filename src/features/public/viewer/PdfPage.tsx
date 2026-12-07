@@ -86,7 +86,7 @@ export function PdfPage({ pdf, page, width, label, onError, onReady, onRatio }: 
           container.replaceChildren(canvas)
           onReady()
         }
-      }).catch(() => { if (active) onError() })
+      }).catch(() => { if (active && !container.firstElementChild) onError() })
     }, 120)
     return () => {
       active = false

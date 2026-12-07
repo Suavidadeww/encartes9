@@ -43,6 +43,19 @@ it('renders the flyer metadata and proxied thumbnail for crawlers', async () => 
   expect(output).toContain('"@type":"BreadcrumbList"')
 })
 
+it('serves a direct flyer and permits opening the checkout from the reader', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: URL) => Response.json(url.pathname.includes('page_assets') ? [] : [
+    { ...flyer, description: null, supermarket_name: null, supermarket_slug: null },
+  ])))
+  const response = await flyerPage({ request, env, params: { cidade: 'castro', slug: 'feira' } })
+  const output = await response.text()
+  expect(response.status).toBe(200)
+  expect(output).toContain('href="/castro">Ver encartes')
+  expect(output).not.toContain('/mercado/null')
+  expect(response.headers.get('Permissions-Policy')).toContain('camera=(self)')
+  expect(response.headers.get('Content-Security-Policy')).toContain('https://world.openfoodfacts.org')
+})
+
 it('preserves the 410 status with a link to the supermarket', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: URL) => Response.json(url.pathname.endsWith('flyer_gone') ? true :
     url.pathname.endsWith('flyer_tombstone_market') ? 'mercado' : [])))
