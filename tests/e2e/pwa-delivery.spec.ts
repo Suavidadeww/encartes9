@@ -115,13 +115,23 @@ test('offers an installed worker update and waits for explicit reload', async ({
   }))
   await page.goto('/')
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true)
+  const other = await context.newPage()
+  await other.goto('/')
+  await expect.poll(() => other.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true)
   revision = 2
   await page.evaluate(async () => { await (await navigator.serviceWorker.getRegistration())?.update() })
   const banner = page.getByText('Nova versão disponível')
   await expect(banner).toBeVisible()
+  const otherBanner = other.getByText('Nova versão disponível')
+  await expect(otherBanner).toBeVisible()
+  await other.getByRole('button', { name: 'Depois', exact: true }).click()
+  await other.reload()
+  await expect(otherBanner).toHaveCount(0)
   const reload = page.waitForEvent('load')
   await page.getByRole('button', { name: 'Atualizar', exact: true }).click()
   await reload
   await expect(banner).toHaveCount(0)
+  await expect.poll(() => other.evaluate(() => sessionStorage.getItem('encarte.update.dismissed'))).toBeNull()
+  await expect(otherBanner).toHaveCount(0)
 })
 
