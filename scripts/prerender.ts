@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import type { Plugin } from 'vite'
-import { escapeHtml, homepage, pages, publicData, htmlPage, marketMetadata, publicMarkets, slug, staticBody, webRoot } from '../functions/_shared/seo.ts'
+import { cityMetadata, escapeHtml, homepage, pages, publicData, htmlPage, marketMetadata, publicMarkets, slug, staticBody, webRoot } from '../functions/_shared/seo.ts'
 import type { PublicEnv } from '../functions/_shared/seo.ts'
 
 const staticPages = [
@@ -59,7 +59,18 @@ export function prerender(env: PublicEnv): Plugin {
         ]), ([width, url]) => url + ' ' + width + 'w').join(', ') : ''
         return { src, sourceSet }
       })() : undefined
-      await save('/', htmlPage(base, origin, { ...home, preload: preloaded }, staticBody(home.title, home.description)))
+      const cityLinks = cities.filter(city => slug(city.slug)).map(city =>
+        '<li><a class="public-back-link" href="/' + city.slug + '">Encartes em ' + escapeHtml(city.name + ', ' + city.state) + '</a></li>')
+      const homeLinks = cityLinks.length ? '<ul aria-label="Cidades com encartes">' + cityLinks.join('') + '</ul>' : ''
+      await save('/', htmlPage(base, origin, { ...home, preload: preloaded }, staticBody(home.title, home.description, '/', 'Ver encartes', homeLinks)))
+      for (const city of cities) {
+        if (!slug(city.slug)) continue
+        const meta = cityMetadata(origin, city)
+        const marketLinks = markets.filter(market => market.city_slug === city.slug && slug(market.slug)).map(market =>
+          '<li><a class="public-back-link" href="' + meta.path + '/mercado/' + market.slug + '">' + escapeHtml(market.name) + '</a></li>')
+        const extra = marketLinks.length ? '<h2 class="public-subtitle">Supermercados em ' + escapeHtml(city.name) + '</h2><ul>' + marketLinks.join('') + '</ul>' : ''
+        await save(meta.path, htmlPage(base, origin, meta, staticBody(meta.heading, meta.description, '/', 'Página inicial', extra)))
+      }
       for (const item of staticPages) {
         await save(item.path, htmlPage(base, origin, { ...item, title: item.title + ' — ENCARTE' }, staticBody(item.title, item.body)))
       }

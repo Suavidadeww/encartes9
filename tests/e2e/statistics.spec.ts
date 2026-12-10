@@ -67,7 +67,7 @@ test('only collects public statistics after consent and stops on withdrawal', as
   await page.getByRole('checkbox', { name: /Estatísticas de uso/ }).uncheck()
   await page.getByRole('button', { name: 'Salvar escolhas' }).click()
   await page.goto('/castro')
-  await expect(page.getByRole('heading', { name: 'Todos os encartes de todos os mercados' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Encartes de supermercados em Castro, PR' })).toBeVisible()
   expect(events).toHaveLength(3)
   expect(await page.evaluate(() => sessionStorage.getItem('encarte.estatisticas.sessao'))).toBeNull()
 })

@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { onRequestGet as flyerPage } from '../../functions/[cidade]/encarte/[slug]'
 import { onRequestGet as sitemap } from '../../functions/sitemap.xml'
 import { onRequestGet as robots } from '../../functions/robots.txt'
-import { homepage, htmlPage, marketMetadata, staticBody } from '../../functions/_shared/seo'
+import { cityMetadata, homepage, htmlPage, marketMetadata, staticBody, webRoot } from '../../functions/_shared/seo'
 
 const origin = 'https://encarte.example'
 const template = await readFile('index.html', 'utf8')
@@ -28,6 +28,17 @@ it('prerenders a canonical home and an actual market profile with escaped conten
   expect(output).toContain('"@type":"GroceryStore"')
   expect(output).toContain('A &lt;B&gt;')
   expect(output).toContain('Frutas &lt; da feira')
+})
+
+it('gives Castro a distinct title and canonical URL on the public hostname', () => {
+  const publicOrigin = webRoot({}, 'https://deployment-id.encartes9.pages.dev')
+  const meta = cityMetadata(publicOrigin, { name: 'Castro', state: 'PR', slug: 'castro' })
+  const output = htmlPage(template, publicOrigin, meta, staticBody(meta.heading, meta.description))
+  expect(output).toContain('<title>Encartes e ofertas de supermercados em Castro, PR — ENCARTE</title>')
+  expect(output).toContain('rel="canonical" href="https://encartes9.pages.dev/castro"')
+  expect(output).toContain('<h1 class="public-title">Encartes de supermercados em Castro, PR</h1>')
+  expect(output).toContain('"@type":"BreadcrumbList"')
+  expect(webRoot({ VITE_SITE_URL: origin }, 'https://deployment-id.encartes9.pages.dev')).toBe(origin)
 })
 
 it('renders the flyer metadata and proxied thumbnail for crawlers', async () => {

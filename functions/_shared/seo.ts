@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { cityCatalogCopy } from '../../src/features/public/city-catalog-copy.ts'
 
 export type PublicEnv = { VITE_SUPABASE_URL?: string; VITE_SUPABASE_ANON_KEY?: string; VITE_SITE_URL?: string }
 export type PagesContext = { request: Request; env: PublicEnv & { ASSETS: { fetch(request: Request): Promise<Response> } } }
@@ -8,7 +9,11 @@ export const escapeHtml = (value: string) => value.replace(/[&<>"']/g, character
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]!
 ))
 const text = (value: string, limit = 160) => value.replace(/\s+/g, ' ').trim().slice(0, limit)
-export const webRoot = (env: PublicEnv, fallback: string) => new URL(env.VITE_SITE_URL || fallback).origin
+const pagesHost = 'encartes9.pages.dev'
+export function webRoot(env: PublicEnv, fallback: string) {
+  const url = new URL(env.VITE_SITE_URL || fallback)
+  return url.hostname.endsWith('.' + pagesHost) ? 'https://' + pagesHost : url.origin
+}
 
 export async function publicData<T>(env: PublicEnv, path: string, query: Record<string, string>, schema: z.ZodType<T>) {
   const { VITE_SUPABASE_URL: base, VITE_SUPABASE_ANON_KEY: key } = env
@@ -97,6 +102,13 @@ export function homepage(origin: string) {
     { '@context': 'https://schema.org', '@type': 'WebSite', name: 'ENCARTE', url: origin, inLanguage: 'pt-BR' },
   ]
   return { title, description, path: '/', structured }
+}
+
+export function cityMetadata(origin: string, city: { name: string; state: string; slug: string }) {
+  const copy = cityCatalogCopy(city)
+  const path = '/' + city.slug
+  return { ...copy, title: copy.title + ' — ENCARTE', path,
+    structured: [crumbs(origin, [['ENCARTE', '/'], [city.name + ', ' + city.state, path]])] }
 }
 
 export function marketMetadata(origin: string, item: z.infer<typeof market>) {

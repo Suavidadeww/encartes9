@@ -156,6 +156,25 @@ html, body {
   background: var(--public-accent);
 }
 
+.public-catalog-local,
+.public-catalog-city {
+  display: block;
+  margin-block-start: .75rem;
+  color: var(--public-muted);
+  font-size: .95rem;
+}
+.public-catalog-local { max-width: 48ch; }
+.public-catalog-city {
+  width: fit-content;
+  min-height: 2.75rem;
+  align-content: center;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: .22em;
+}
+.public-city-markets { margin-block-start: clamp(2rem, 5vw, 3.25rem); }
+.public-city-markets ul { display: flex; flex-wrap: wrap; gap: .55rem; }
+.public-city-markets .public-button { min-height: 2.75rem; }
 .public-catalog-cta {
   display: grid;
   justify-items: start;

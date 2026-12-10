@@ -90,6 +90,12 @@ export async function loadCatalog(input: {
   return { rows: rows.slice(0, pageSize), hasMore: rows.length > pageSize }
 }
 
+export function loadCityMarkets(citySlug: string, signal?: AbortSignal) {
+  return getPublicData('public_supermarkets_v', {
+    city_slug: 'eq.' + citySlug, select: 'slug,name', order: 'name.asc,slug.asc',
+  }, z.array(z.object({ slug: z.string(), name: z.string() })), signal)
+}
+
 export async function loadMarket(citySlug: string, slug: string, signal?: AbortSignal) {
   const rows = await getPublicData('public_supermarkets_v', {
     city_slug: `eq.${citySlug}`, slug: `eq.${slug}`, limit: '1',
